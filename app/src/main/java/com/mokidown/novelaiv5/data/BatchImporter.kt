@@ -4,10 +4,12 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
+import android.webkit.MimeTypeMap
 import androidx.documentfile.provider.DocumentFile
 import com.mokidown.novelaiv5.model.Naiv5Document
 import com.mokidown.novelaiv5.model.Naiv5Image
 import com.mokidown.novelaiv5.model.Naiv5Prompt
+import com.mokidown.novelaiv5.model.NewDocumentDraft
 import com.mokidown.novelaiv5.model.PromptPack
 import com.mokidown.novelaiv5.model.RatingLevel
 import com.mokidown.novelaiv5.parser.Naiv5Parser
@@ -17,10 +19,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.net.URLDecoder
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -29,6 +34,7 @@ data class ImportBatchResult(
     val packs: List<PromptPack>,
     val documents: List<Naiv5Document>,
     val skippedFiles: Int,
+    val duplicateArchives: Int = 0,
 )
 
 class BatchImporter(private val context: Context) {
@@ -36,7 +42,64 @@ class BatchImporter(private val context: Context) {
     private val imageExtensions = setOf("png", "jpg", "jpeg", "webp", "gif", "avif", "bmp")
     private val promptExtensions = setOf("naiv5")
     private val fallbackTextExtensions = setOf("txt", "md")
-    private val zipExtensions = setOf("zip")
+
+    fun createDocument(draft: NewDocumentDraft, imageUris: List<Uri>, packsRootDir: File): ImportBatchResult {
+        val title = draft.title.trim().replace(Regex("""(?i)\.naiv5$"""), "").trim()
+        require(title.isNotEmpty()) { "请输入文档名称" }
+        require(draft.botSource.isNotBlank() || imageUris.isNotEmpty()) { "请粘贴 Bot 源码或选择示例图" }
+        val fileStem = title.replace(Regex("""[\x00-\x1f<>:"/\\|?*]"""), "_")
+            .take(60).trim(' ', '.').ifBlank { "提示词" }
+        val fileName = "$fileStem.naiv5"
+        val packId = "pack-${UUID.randomUUID()}"
+        val packDir = File(packsRootDir, packId)
+        if (!packDir.mkdirs()) throw IOException("Could not create a document directory")
+
+        try {
+            val imageFiles = imageUris.distinct().mapIndexed { index, uri ->
+                val originalName = resolveDisplayName(uri)
+                val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+                val extension = originalName.substringAfterLast('.', "").lowercase()
+                val imageExtension = when {
+                    extension in imageExtensions -> extension
+                    mime.startsWith("image/") -> MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "img"
+                    else -> throw IllegalArgumentException("无法识别示例图 $originalName")
+                }
+                val relativePath = "images/${index + 1}.$imageExtension"
+                val dest = File(packDir, relativePath)
+                dest.parentFile?.mkdirs()
+                if (!copyUriToFile(uri, dest) || dest.length() == 0L) {
+                    throw IllegalArgumentException("无法读取示例图 $originalName，请重新选择")
+                }
+                originalName.substringBeforeLast('.') to ImportedDiskFile(relativePath, dest)
+            }
+            val source = Naiv5Parser.buildDocumentSource(
+                draft.copy(title = title),
+                imageFiles.map { (caption, image) -> caption to image.relativePath },
+            )
+            val sourceFile = File(packDir, fileName).apply { writeText(source) }
+            val documents = assembleDocumentsFromFiles(
+                packId = packId,
+                packName = title,
+                promptFiles = listOf(ImportedDiskFile(fileName, sourceFile)),
+                imageFiles = imageFiles.map { it.second },
+                packDir = packDir,
+            )
+            require(documents.any { it.prompts.isNotEmpty() || it.images.isNotEmpty() }) {
+                "没有可保存的提示词或示例图"
+            }
+            val pack = PromptPack(
+                id = packId,
+                name = title,
+                sourceType = "created",
+                documentCount = documents.size,
+                imageCount = documents.sumOf { it.images.size },
+            )
+            return ImportBatchResult(listOf(pack), documents, skippedFiles = 0)
+        } catch (error: Exception) {
+            packDir.deleteRecursively()
+            throw error
+        }
+    }
 
     suspend fun importMultipleUris(
         uris: List<Uri>,
@@ -53,37 +116,43 @@ class BatchImporter(private val context: Context) {
         val looseDir = File(packsRootDir, looseBatchId)
 
         for (uri in uris) {
-            val name = resolveDisplayName(uri) ?: "imported_${System.currentTimeMillis()}"
+            val name = resolveDisplayName(uri)
             val ext = name.substringAfterLast('.', "").lowercase()
-            val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
-
-            if (ext in zipExtensions || mime.contains("zip")) {
-                onProgress("正在解压 $name …")
-                val result = importZipUri(uri, name, packsRootDir, onProgress)
-                if (result != null) {
-                    importedPacks.add(result.first)
-                    importedDocs.addAll(result.second)
-                } else {
-                    skipped++
-                }
-            } else if (ext in promptExtensions || ext in fallbackTextExtensions || ext in imageExtensions || mime.startsWith("image/") || mime.startsWith("text/")) {
-                looseDir.mkdirs()
-                val safeName = sanitizeRelativePath(name)
-                val dest = uniqueFile(looseDir, safeName)
-                val copied = copyUriToFile(uri, dest)
-                if (copied) {
-                    val record = ImportedDiskFile(relativePath = safeName, file = dest)
-                    if (ext in imageExtensions || mime.startsWith("image/")) {
-                        looseImageFiles.add(record)
-                    } else {
-                        loosePromptFiles.add(record)
+            val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty().lowercase()
+            val imported = readUri(uri) { stream ->
+                when {
+                    stream.hasZipSignature() -> {
+                        val (pack, docs) = importZip(stream, name, packsRootDir, onProgress) ?: return@readUri null
+                        importedPacks.add(pack)
+                        importedDocs.addAll(docs)
                     }
-                } else {
-                    skipped++
+                    ext in imageExtensions || ext in promptExtensions || ext in fallbackTextExtensions ||
+                        mime.startsWith("image/") || mime.startsWith("text/") || mime == "application/x-naiv5" -> {
+                        val fileName = when {
+                            mime.endsWith("/x-naiv5") && ext !in promptExtensions -> "$name.naiv5"
+                            ext.isEmpty() && mime.startsWith("text/") -> "$name.txt"
+                            else -> name
+                        }
+                        looseDir.mkdirs()
+                        val dest = uniqueFile(looseDir, fileName)
+                        try {
+                            dest.outputStream().use { output -> stream.copyTo(output) }
+                        } catch (error: IOException) {
+                            dest.delete()
+                            throw error
+                        }
+                        val record = ImportedDiskFile(relativePath = fileName, file = dest)
+                        if (ext in imageExtensions || mime.startsWith("image/")) {
+                            looseImageFiles.add(record)
+                        } else {
+                            loosePromptFiles.add(record)
+                        }
+                    }
+                    else -> return@readUri null
                 }
-            } else {
-                skipped++
+                true
             }
+            if (imported == null) skipped++
         }
 
         if (loosePromptFiles.isNotEmpty() || looseImageFiles.isNotEmpty()) {
@@ -110,6 +179,9 @@ class BatchImporter(private val context: Context) {
                     ),
                 )
                 importedDocs.addAll(docs)
+            } else {
+                skipped += loosePromptFiles.size + looseImageFiles.size
+                looseDir.deleteRecursively()
             }
         } else if (looseDir.exists()) {
             looseDir.deleteRecursively()
@@ -143,7 +215,7 @@ class BatchImporter(private val context: Context) {
                 } else if (child.isFile) {
                     val ext = childName.substringAfterLast('.', "").lowercase()
                     when {
-                        ext in zipExtensions -> nestedZips.add(childName to child.uri)
+                        ext == "zip" -> nestedZips.add(childName to child.uri)
                         ext in promptExtensions || ext in fallbackTextExtensions -> {
                             val dest = File(packDir, sanitizeRelativePath(rel))
                             dest.parentFile?.mkdirs()
@@ -182,33 +254,61 @@ class BatchImporter(private val context: Context) {
                     ),
                 )
                 docs.addAll(assembled)
+            } else {
+                packDir.deleteRecursively()
             }
         } else {
             packDir.deleteRecursively()
         }
 
+        var skipped = 0
         for ((zipName, zipUri) in nestedZips) {
-            onProgress("正在解压 $zipName …")
-            importZipUri(zipUri, zipName, packsRootDir, onProgress)?.let { (pack, zipDocs) ->
+            val result = readUri(zipUri) { stream -> importZip(stream, zipName, packsRootDir, onProgress) }
+            if (result == null) {
+                skipped++
+            } else {
+                val (pack, zipDocs) = result
                 packs.add(pack)
                 docs.addAll(zipDocs)
             }
         }
 
-        ImportBatchResult(packs, docs, 0)
+        ImportBatchResult(packs, docs, skipped)
     }
 
-    private fun importZipUri(
-        uri: Uri,
+    private fun importZip(
+        stream: InputStream,
         displayName: String,
         packsRootDir: File,
         onProgress: (String) -> Unit = {},
     ): Pair<PromptPack, List<Naiv5Document>>? {
+        onProgress("正在读取 $displayName …")
+        // Some providers expose a one-shot stream. Both filename encodings use the same local copy.
+        val archive = File.createTempFile("archive-", ".zip", context.cacheDir)
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            archive.outputStream().use { output -> DigestInputStream(stream, digest).copyTo(output) }
+            val hash = digest.digest().joinToString("") { "%02x".format(it) }
+            onProgress("正在解压 $displayName …")
+            return importLocalZip(archive, displayName, hash, packsRootDir, onProgress)
+        } finally {
+            archive.delete()
+        }
+    }
+
+    private fun importLocalZip(
+        archive: File,
+        displayName: String,
+        archiveSha256: String,
+        packsRootDir: File,
+        onProgress: (String) -> Unit,
+    ): Pair<PromptPack, List<Naiv5Document>>? {
         val packId = "pack-${UUID.randomUUID().toString().take(8)}"
-        val packName = displayName.removeSuffix(".zip").removeSuffix(".ZIP").ifBlank { "压缩包合集" }
+        val packName = displayName.let { if (it.endsWith(".zip", ignoreCase = true)) it.dropLast(4) else it }
+            .ifBlank { "压缩包合集" }
         val packDir = File(packsRootDir, packId).apply { mkdirs() }
 
-        val extracted = extractZipWithCharsetFallback(uri, packDir, onProgress)
+        val extracted = extractZipWithCharsetFallback(archive, packDir, onProgress)
         if (!extracted) {
             packDir.deleteRecursively()
             return null
@@ -240,28 +340,29 @@ class BatchImporter(private val context: Context) {
             sourceType = "zip",
             documentCount = docs.size,
             imageCount = docs.sumOf { it.images.size },
+            archiveSha256 = archiveSha256,
         )
         return pack to docs
     }
 
     private fun extractZipWithCharsetFallback(
-        uri: Uri,
+        archive: File,
         destDir: File,
         onProgress: (String) -> Unit = {},
     ): Boolean {
         val utf8Ok = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
+            archive.inputStream().use { stream ->
                 extractZipStream(stream, destDir, StandardCharsets.UTF_8, onProgress)
-            } ?: false
+            }
         }.getOrDefault(false)
         if (utf8Ok) return true
 
         // Clean partial files before retrying with GBK (common on Chinese Windows archives)
         destDir.listFiles()?.forEach { it.deleteRecursively() }
         return runCatching {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
+            archive.inputStream().use { stream ->
                 extractZipStream(stream, destDir, Charset.forName("GBK"), onProgress)
-            } ?: false
+            }
         }.getOrDefault(false)
     }
 
@@ -509,7 +610,7 @@ class BatchImporter(private val context: Context) {
                 return rawCandidate.absolutePath
             }
             val packCandidate = File(packDir, normalized)
-            if (packCandidate.exists() && packCandidate.isFile) {
+            if (packCandidate.isFile && packCandidate.canonicalPath.startsWith(canonicalPackRoot)) {
                 return packCandidate.absolutePath
             }
         }
@@ -560,14 +661,27 @@ class BatchImporter(private val context: Context) {
         return out
     }
 
-    private fun resolveDisplayName(uri: Uri): String? {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) return cursor.getString(idx)
+    private fun resolveDisplayName(uri: Uri): String {
+        val displayName = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
             }
+        }.getOrNull()
+        return sanitizeRelativePath(displayName ?: uri.lastPathSegment.orEmpty()).substringAfterLast('/')
+            .ifBlank { "导入文件" }
+    }
+
+    private fun <T> readUri(uri: Uri, read: (BufferedInputStream) -> T?): T? {
+        return try {
+            context.contentResolver.openInputStream(uri)?.buffered()?.use(read)
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
         }
-        return uri.lastPathSegment?.substringAfterLast('/')
     }
 
     private fun copyUriToFile(uri: Uri, dest: File): Boolean {
@@ -603,4 +717,13 @@ class BatchImporter(private val context: Context) {
         val relativePath: String,
         val file: File,
     )
+}
+
+internal fun BufferedInputStream.hasZipSignature(): Boolean {
+    mark(4)
+    val prefix = read() == 0x50 && read() == 0x4B
+    val third = read()
+    val fourth = read()
+    reset()
+    return prefix && ((third == 3 && fourth == 4) || (third == 5 && fourth == 6) || (third == 7 && fourth == 8))
 }
