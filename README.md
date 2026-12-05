@@ -51,22 +51,22 @@ MokiNaiv 与 MokiDown 共享同一套内容组织方式：
 * **沉浸式图片幻灯片**：全屏 `HorizontalPager`、双指缩放、双击复位、自动播放、屏幕常亮和底部缩略图胶片条。
 * **薄涂提示词查看**：完整还原 MokiDown NovelAI V5 插件的 6 类语法染色与图例，支持一键复制正向、负向和 `novelaiv5 draw` 指令。
 * **批量图库导入**：支持 `.zip`、`.naiv5`、常见图片格式和文件夹导入，兼容 UTF-8 与 Windows GBK 压缩包，自动解析相对路径图片和 NovelAI PNG 元数据。
-* **年龄分级过滤**：支持五级上限切换，以及 `R-18*` / `R-18**` 等强制可见语法；分类结果与 MokiDown 插件语义对齐。
+* **年龄分级过滤**：支持五级上限切换，以及 `R-18*` / `R-18**` 等强制可见语法；分类结果与 MokiDown 插件语义对齐。R-18 / R-18G 只能靠调高分级上限或 `R-18**` 放行，被屏蔽时不提供「临时查看此图」。
 * **原生 Android 体验**：Jetpack Compose + Material 3，适配横竖屏和 Edge-to-Edge。
 
 ## 界面截图
 
-截图按设置步骤演示：关闭过滤占位 → 开启过滤占位 → 在 R-12 下临时查看 R-15 → 切换到 R-15。
+截图按设置步骤演示：关闭过滤占位 → 开启过滤占位 → 在 R-12 下临时查看 R-15 → 切到 R-15 后 R-18 依旧打不开。
 
 | R-12，关闭已过滤图片占位 | R-12，开启已过滤图片占位 | R-12，临时查看 R-15 |
 | :---: | :---: | :---: |
 | ![关闭过滤占位](screenshots/library-filter-off.png) | ![开启过滤占位](screenshots/library-filter-on.png) | ![临时查看 R-15](screenshots/slideshow-r15-temp.png) |
 
-| 切换到 R-15 后 | 文档详情（1- 示例） | 纯图查看（1- 示例） |
+| 上限 R-15 时的 R-18 屏蔽页 | 文档详情（少女伏床猫咪哈气） | 纯图查看（樱花树下抱猫的少女） |
 | :---: | :---: | :---: |
-| ![切换到 R-15](screenshots/library-r15.png) | ![文档详情](screenshots/detail.png) | ![纯图查看](screenshots/pure-open.png) |
+| ![R-18 不提供临时查看](screenshots/slideshow-r18-blocked.png) | ![文档详情](screenshots/detail.png) | ![纯图查看](screenshots/pure-open.png) |
 
-截图来自 Android 模拟器实际界面，使用 converted 中的 1-、2-、42- 示例。R-18 内容只以朦胧占位展示，不显示「临时查看此图」。
+截图来自 Android 模拟器实际界面：图包使用应用内置的「MokiNaiv 示例合集」，R-18 屏蔽页另外导入 converted 中的 34- 示例拍摄。R-18 / R-18G 只以模糊占位和屏蔽页出现，不提供「临时查看此图」。
 
 ## 快速开始
 
