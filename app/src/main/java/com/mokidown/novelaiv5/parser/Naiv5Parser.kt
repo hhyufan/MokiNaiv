@@ -6,6 +6,7 @@ import com.mokidown.novelaiv5.model.Naiv5Character
 import com.mokidown.novelaiv5.model.Naiv5Document
 import com.mokidown.novelaiv5.model.Naiv5Image
 import com.mokidown.novelaiv5.model.Naiv5Prompt
+import com.mokidown.novelaiv5.model.NewDocumentDraft
 import com.mokidown.novelaiv5.model.RatingLevel
 import java.util.UUID
 
@@ -103,6 +104,57 @@ object Naiv5Parser {
             hidden = !withinLimit && fileRating.stars == 0,
             imageRatingLimit = if (!withinLimit && fileRating.stars >= 2) fileRating.level else maxRatingLevel,
         )
+    }
+
+    fun buildDocumentSource(draft: NewDocumentDraft, images: List<Pair<String, String>>): String = buildString {
+        appendLine("@title: ${draft.title.lineSequence().joinToString(" ").trim()}")
+        appendLine("@rating: ${draft.rating.code}")
+        val note = draft.note.lineSequence().joinToString(" ").trim()
+        if (note.isNotBlank()) appendLine("@note: $note")
+
+        val botSource = draft.botSource.removePrefix("\uFEFF").lineSequence()
+            .filterNot { line ->
+                val trimmed = line.trim()
+                titleDirective.matches(trimmed) || ratingDirective.matches(trimmed) ||
+                    noteDirective.matches(trimmed) || mdNoteQuote.matches(trimmed)
+            }
+            .joinToString("\n")
+            .trim()
+        if (botSource.isNotEmpty()) {
+            appendLine()
+            appendLine(botSource)
+        }
+
+        if (images.isNotEmpty()) appendLine()
+        for ((caption, relativePath) in images) {
+            val cleanCaption = caption.replace(Regex("""[\r\n|\[\]]"""), "").trim()
+            appendLine("![$cleanCaption | rating:${draft.rating.code}]($relativePath)")
+        }
+    }
+
+    fun buildExportSource(document: Naiv5Document, imageSources: List<String>): String = buildString {
+        val imageLines = document.images.mapTo(mutableSetOf()) { it.lineIndex }
+        val body = document.rawContent.removePrefix("\uFEFF").lineSequence()
+            .filterIndexed { index, line ->
+                val trimmed = line.trim()
+                index !in imageLines && !titleDirective.matches(trimmed) && !ratingDirective.matches(trimmed) &&
+                    !noteDirective.matches(trimmed) && !mdNoteQuote.matches(trimmed)
+            }
+            .joinToString("\n").trim()
+        appendLine("@title: ${document.displayTitle.lineSequence().joinToString(" ").trim()}")
+        appendLine("@rating: ${document.rating.displayText}")
+        if (document.note.isNotBlank()) {
+            appendLine("@note: ${document.note.lineSequence().joinToString(" ").trim()}")
+        }
+        if (body.isNotEmpty()) {
+            appendLine()
+            appendLine(body)
+        }
+        if (imageSources.isNotEmpty()) appendLine()
+        document.images.zip(imageSources).forEach { (image, source) ->
+            val caption = image.caption.replace(Regex("""[\r\n|\[\]]"""), "").trim()
+            appendLine("![$caption | rating:${image.rating.code}](<$source>)")
+        }
     }
 
     fun parseDocument(

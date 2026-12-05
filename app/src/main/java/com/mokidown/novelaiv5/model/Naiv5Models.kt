@@ -47,6 +47,13 @@ data class FileRatingVisibility(
     val imageRatingLimit: RatingLevel,
 )
 
+data class NewDocumentDraft(
+    val title: String,
+    val botSource: String,
+    val rating: RatingLevel,
+    val note: String,
+)
+
 @Serializable
 data class Naiv5Character(
     val index: Int,
@@ -98,10 +105,11 @@ data class Naiv5Document(
 data class PromptPack(
     val id: String,
     val name: String,
-    val sourceType: String, // "zip", "files", "folder", "demo"
+    val sourceType: String, // "zip", "files", "folder", "demo", "created"
     val importedAt: Long = System.currentTimeMillis(),
     val documentCount: Int = 0,
     val imageCount: Int = 0,
+    val archiveSha256: String? = null,
 )
 
 @Serializable
