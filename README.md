@@ -54,6 +54,18 @@ MokiNaiv 与 MokiDown 共享同一套内容组织方式：
 * **年龄分级过滤**：支持五级上限切换，以及 `R-18*` / `R-18**` 等强制可见语法；分类结果与 MokiDown 插件语义对齐。
 * **原生 Android 体验**：Jetpack Compose + Material 3，适配横竖屏和 Edge-to-Edge。
 
+## 界面截图
+
+| 图库 | 文档详情 |
+| :---: | :---: |
+| ![图库](screenshots/library.png) | ![文档详情](screenshots/detail.png) |
+
+| 幻灯片预览 |
+| :---: |
+| ![幻灯片预览](screenshots/slideshow.png) |
+
+截图来自 Android 模拟器实际界面，使用示例数据展示，不代表最终版本的全部功能。
+
 ## 快速开始
 
 需要：
