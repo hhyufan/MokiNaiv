@@ -29,11 +29,15 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,8 +45,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,13 +53,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -71,13 +71,11 @@ import com.mokidown.novelaiv5.model.RatingLevel
 import com.mokidown.novelaiv5.parser.Naiv5Parser
 import com.mokidown.novelaiv5.parser.PromptTokenizer
 import com.mokidown.novelaiv5.ui.components.CopyablePromptBlock
+import com.mokidown.novelaiv5.ui.components.DeleteFilesDialog
 import com.mokidown.novelaiv5.ui.components.DyeLegendRow
 import com.mokidown.novelaiv5.ui.components.RatingPickerButton
-import com.mokidown.novelaiv5.ui.components.RatingPill
-import com.mokidown.novelaiv5.ui.components.SizeTagPill
 import com.mokidown.novelaiv5.ui.components.resolveCoilModel
 import com.mokidown.novelaiv5.ui.theme.PromptMonoFont
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -88,6 +86,9 @@ fun DocumentDetailScreen(
     onPlaySlideshow: (imageIndex: Int) -> Unit,
     onToggleFavorite: () -> Unit,
     onSaveNote: (String) -> Unit,
+    onCopied: (String) -> Unit,
+    isDeleting: Boolean,
+    onDeleteDocument: () -> Unit,
     onUpdateImageRating: (String, RatingLevel) -> Unit,
 ) {
     if (document == null) {
@@ -100,10 +101,10 @@ fun DocumentDetailScreen(
         return
     }
 
-    val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
     var showRawSource by remember { mutableStateOf(false) }
     var editingNote by remember { mutableStateOf(false) }
+    var showDocumentMenu by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     var noteDraft by remember(document.note) { mutableStateOf(document.note) }
 
     val visibility = Naiv5Parser.resolveFileRatingVisibility(document.rating, settings.maxRatingLevel)
@@ -116,7 +117,6 @@ fun DocumentDetailScreen(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 navigationIcon = {
@@ -132,7 +132,7 @@ fun DocumentDetailScreen(
                     )
                 },
                 actions = {
-                    if (document.rawContent.isNotBlank()) {
+                    if (!visibility.hidden && document.rawContent.isNotBlank()) {
                         IconButton(onClick = { showRawSource = true }) {
                             Icon(Icons.Rounded.Code, contentDescription = "查看源码")
                         }
@@ -143,6 +143,21 @@ fun DocumentDetailScreen(
                             contentDescription = "收藏",
                             tint = if (document.isFavorite) Color(0xFFFB7185) else MaterialTheme.colorScheme.onSurface,
                         )
+                    }
+                    Box {
+                        IconButton(onClick = { showDocumentMenu = true }, enabled = !isDeleting) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "更多文档操作")
+                        }
+                        DropdownMenu(expanded = showDocumentMenu, onDismissRequest = { showDocumentMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("删除文档", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                onClick = {
+                                    showDocumentMenu = false
+                                    confirmDelete = true
+                                },
+                            )
+                        }
                     }
                 },
             )
@@ -156,7 +171,7 @@ fun DocumentDetailScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (visibility.hidden && !settings.showRedactedPlaceholders) {
+            if (visibility.hidden) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
@@ -176,15 +191,19 @@ fun DocumentDetailScreen(
                 return@Column
             }
 
-            // Image Strip + Slideshow Launch CTA
-            if (document.images.isNotEmpty()) {
+            val galleryImages = if (settings.showRedactedPlaceholders) {
+                document.images
+            } else {
+                document.images.filter { Naiv5Parser.isRatingAllowed(it.rating, visibility.imageRatingLimit) }
+            }
+            if (galleryImages.isNotEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "示例图片 (${document.images.size})",
+                        text = "示例图片 (${galleryImages.size})",
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Button(
@@ -201,7 +220,7 @@ fun DocumentDetailScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(vertical = 2.dp),
                 ) {
-                    itemsIndexed(document.images, key = { _, img -> img.id }) { idx, img ->
+                    itemsIndexed(galleryImages, key = { _, img -> img.id }) { idx, img ->
                         val allowed = !visibility.hidden &&
                             Naiv5Parser.isRatingAllowed(img.rating, visibility.imageRatingLimit)
                         val model = resolveCoilModel(img.localPath, img.sourceRef)
@@ -290,19 +309,13 @@ fun DocumentDetailScreen(
                 }
 
                 val (mergedPositive, mergedNegative) = Naiv5Parser.mergePromptSections(prompt)
-                val notifyCopied: (String) -> Unit = { label ->
-                    scope.launch {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar("已复制$label")
-                    }
-                }
 
                 if (mergedPositive.isNotBlank()) {
                     CopyablePromptBlock(
                         title = "正向提示词",
                         text = mergedPositive,
                         accentColor = Color(0xFF6366F1),
-                        onCopied = notifyCopied,
+                        onCopied = onCopied,
                     )
                 }
                 if (mergedNegative.isNotBlank()) {
@@ -310,7 +323,7 @@ fun DocumentDetailScreen(
                         title = "负向提示词",
                         text = mergedNegative,
                         accentColor = Color(0xFFEF4444),
-                        onCopied = notifyCopied,
+                        onCopied = onCopied,
                     )
                 }
                 if (prompt.description.isNotBlank()) {
@@ -318,7 +331,7 @@ fun DocumentDetailScreen(
                         title = "描述",
                         text = prompt.description,
                         accentColor = Color(0xFF38BDF8),
-                        onCopied = notifyCopied,
+                        onCopied = onCopied,
                     )
                 }
                 val cmd = Naiv5Parser.buildDrawCommand(prompt)
@@ -327,7 +340,7 @@ fun DocumentDetailScreen(
                         title = "Bot 绘图指令",
                         text = cmd,
                         accentColor = Color(0xFFF59E0B),
-                        onCopied = notifyCopied,
+                        onCopied = onCopied,
                     )
                 }
             }
@@ -362,6 +375,17 @@ fun DocumentDetailScreen(
                 }
             }
         }
+    }
+
+    if (confirmDelete) {
+        DeleteFilesDialog(
+            count = 1,
+            onDismiss = { confirmDelete = false },
+            onDelete = {
+                confirmDelete = false
+                onDeleteDocument()
+            },
+        )
     }
 
     if (editingNote) {
