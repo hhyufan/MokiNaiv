@@ -16,8 +16,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,23 +36,14 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,15 +51,10 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -103,12 +87,8 @@ import com.mokidown.novelaiv5.model.Naiv5Document
 import com.mokidown.novelaiv5.model.RatingLevel
 import com.mokidown.novelaiv5.model.SlideItem
 import com.mokidown.novelaiv5.parser.Naiv5Parser
-import com.mokidown.novelaiv5.parser.PromptTokenizer
-import com.mokidown.novelaiv5.ui.components.CopyablePromptBlock
-import com.mokidown.novelaiv5.ui.components.DyeLegendRow
-import com.mokidown.novelaiv5.ui.components.DyedPromptPreviewText
+import com.mokidown.novelaiv5.ui.components.PromptCopyIcon
 import com.mokidown.novelaiv5.ui.components.RatingPickerButton
-import com.mokidown.novelaiv5.ui.components.RatingPill
 import com.mokidown.novelaiv5.ui.components.SizeTagPill
 import com.mokidown.novelaiv5.ui.components.ZoomableSlideImage
 import com.mokidown.novelaiv5.ui.components.resolveCoilModel
@@ -126,16 +106,15 @@ fun SlideshowScreen(
     pureImageMode: Boolean,
     settings: AppSettings,
     onBack: () -> Unit,
-    onOpenDocument: (String) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onUpdateImageRating: (String, String, RatingLevel) -> Unit,
+    onCopied: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
     val clipboard = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
 
     // Ensure crisp light status-bar icons on the dark cinematic slideshow canvas
     DisposableEffect(view) {
@@ -176,12 +155,12 @@ fun SlideshowScreen(
     var showOverlay by remember { mutableStateOf(true) }
     var isPlaying by remember { mutableStateOf(autoPlayOnStart) }
     val intervalSec = settings.slideshowIntervalSec.coerceAtLeast(1)
-    var showPromptSheet by remember { mutableStateOf(false) }
     var copiedTag by remember { mutableStateOf<String?>(null) }
     val unlockedSlideIds = remember { mutableStateMapOf<String, Boolean>() }
 
     val currentSlide = slides[pagerState.currentPage]
     val currentDoc = documentsById[currentSlide.documentId]
+    val fileHidden = Naiv5Parser.resolveFileRatingVisibility(currentSlide.fileRating, settings.maxRatingLevel).hidden
     val isFavorite = currentDoc?.isFavorite == true
     val currentSizeTag = currentSlide.primaryPrompt?.params?.get("size")?.substringBefore('(')?.trim().orEmpty()
 
@@ -241,21 +220,12 @@ fun SlideshowScreen(
         clipboard.setText(AnnotatedString(content))
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         copiedTag = label
-        scope.launch {
-            snackbarHostState.currentSnackbarData?.dismiss()
-            snackbarHostState.showSnackbar("已复制$label")
-        }
+        onCopied(label)
     }
 
     Scaffold(
         containerColor = Color(0xFF070810),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = {
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.navigationBarsPadding(),
-            )
-        },
     ) { _ ->
         Box(
             modifier = Modifier
@@ -271,6 +241,8 @@ fun SlideshowScreen(
                 val slide = slides[page]
                 val model = resolveCoilModel(slide.image.localPath, slide.image.sourceRef)
                 val unlocked = slide.isAllowed || unlockedSlideIds[slide.id] == true
+                // R-18 and above stay behind the rating gate: no single-image peek.
+                val canPeek = slide.image.rating.rank <= RatingLevel.R_15.rank
 
                 if (unlocked) {
                     ZoomableSlideImage(
@@ -320,17 +292,25 @@ fun SlideshowScreen(
                                 color = Color.White.copy(alpha = 0.78f),
                                 fontSize = 13.sp,
                             )
-                            OutlinedButton(
-                                onClick = { unlockedSlideIds[slide.id] = true },
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = Color.Transparent,
-                                    contentColor = Color.White,
-                                ),
-                                shape = RoundedCornerShape(999.dp),
-                            ) {
-                                Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("临时查看此图")
+                            if (canPeek) {
+                                OutlinedButton(
+                                    onClick = { unlockedSlideIds[slide.id] = true },
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = Color.Transparent,
+                                        contentColor = Color.White,
+                                    ),
+                                    shape = RoundedCornerShape(999.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("临时查看此图")
+                                }
+                            } else {
+                                Text(
+                                    text = "R-18 及以上内容不提供临时查看",
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    fontSize = 13.sp,
+                                )
                             }
                         }
                     }
@@ -404,7 +384,7 @@ fun SlideshowScreen(
                 }
             }
 
-            // 4. Bottom Filmstrip + Simple Prompt Dock
+            // 4. Bottom filmstrip and copy actions
             AnimatedVisibility(
                 visible = showOverlay,
                 enter = fadeIn() + slideInVertically { it / 2 },
@@ -489,7 +469,7 @@ fun SlideshowScreen(
                         }
                     }
 
-                    // Compact Glass Prompt Card + One-Tap Copy Bar
+                    // Image information and copy actions
                     Surface(
                         shape = RoundedCornerShape(22.dp),
                         color = Color(0xDE131628),
@@ -534,71 +514,10 @@ fun SlideshowScreen(
                                     if (currentSizeTag.isNotBlank()) {
                                         SizeTagPill(sizeText = currentSizeTag)
                                     }
-                                    if (!pureImageMode) {
-                                        TextButton(
-                                            onClick = { showPromptSheet = true },
-                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                        ) {
-                                            Text("详情", color = NaiCream, fontSize = 12.sp)
-                                            Icon(
-                                                imageVector = Icons.Rounded.ExpandLess,
-                                                contentDescription = null,
-                                                tint = NaiCream,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                    }
                                 }
                             }
 
-                            if (!pureImageMode) {
-                                val paramList = currentSlide.primaryPrompt?.params?.entries
-                                    ?.filterNot { it.key == "size" }
-                                    .orEmpty()
-                                if (paramList.isNotEmpty()) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        paramList.take(5).forEach { (k, v) ->
-                                            val label = Naiv5Parser.paramLabels[k] ?: k
-                                            val valText = if (v == "true") "开" else v
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = Color.White.copy(alpha = 0.10f),
-                                            ) {
-                                                Text(
-                                                    text = "$label: $valText",
-                                                    color = Color(0xFFC7D2FE),
-                                                    fontSize = 11.sp,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if (currentSlide.mergedPositive.isNotBlank()) {
-                                    DyedPromptPreviewText(
-                                        text = currentSlide.mergedPositive,
-                                        maxLines = 2,
-                                        darkSurface = true,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { showPromptSheet = true },
-                                    )
-                                } else if (currentSlide.note.isNotBlank()) {
-                                    Text(
-                                        text = currentSlide.note,
-                                        color = Color.White.copy(alpha = 0.72f),
-                                        fontSize = 12.sp,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-
+                            if (!pureImageMode && !fileHidden) {
                                 // Quick Copy Buttons
                                 Row(
                                     modifier = Modifier
@@ -615,8 +534,8 @@ fun SlideshowScreen(
                                             ),
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                         ) {
-                                            Icon(
-                                                imageVector = if (copiedTag == "正向提示词") Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                            PromptCopyIcon(
+                                                copied = copiedTag == "正向提示词",
                                                 contentDescription = null,
                                                 modifier = Modifier.size(14.dp),
                                             )
@@ -634,8 +553,8 @@ fun SlideshowScreen(
                                             ),
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                         ) {
-                                            Icon(
-                                                imageVector = if (copiedTag == "负向提示词") Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                            PromptCopyIcon(
+                                                copied = copiedTag == "负向提示词",
                                                 contentDescription = null,
                                                 modifier = Modifier.size(14.dp),
                                             )
@@ -650,8 +569,8 @@ fun SlideshowScreen(
                                             colors = ButtonDefaults.outlinedButtonColors(contentColor = NaiCream),
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                         ) {
-                                            Icon(
-                                                imageVector = if (copiedTag == "Bot 指令") Icons.Rounded.Check else Icons.Rounded.Terminal,
+                                            PromptCopyIcon(
+                                                copied = copiedTag == "Bot 指令",
                                                 contentDescription = null,
                                                 modifier = Modifier.size(14.dp),
                                             )
@@ -659,199 +578,10 @@ fun SlideshowScreen(
                                             Text(if (copiedTag == "Bot 指令") "已复制" else "指令", fontSize = 12.sp)
                                         }
                                     }
-
-                                    OutlinedButton(
-                                        onClick = { onOpenDocument(currentSlide.documentId) },
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White.copy(alpha = 0.9f)),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                    ) {
-                                        Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("文档", fontSize = 12.sp)
-                                    }
                                 }
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-
-    // 5. Expanded Prompt Bottom Sheet
-    if (showPromptSheet) {
-        PromptDetailModalSheet(
-            slide = currentSlide,
-            document = currentDoc,
-            onDismiss = { showPromptSheet = false },
-            onCopied = { label ->
-                scope.launch {
-                    snackbarHostState.currentSnackbarData?.dismiss()
-                    snackbarHostState.showSnackbar("已复制$label")
-                }
-            },
-            onOpenDocument = {
-                showPromptSheet = false
-                onOpenDocument(currentSlide.documentId)
-            },
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun PromptDetailModalSheet(
-    slide: SlideItem,
-    document: Naiv5Document?,
-    onDismiss: () -> Unit,
-    onCopied: (String) -> Unit,
-    onOpenDocument: () -> Unit,
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val usedKinds = remember(slide.mergedPositive, slide.mergedNegative) {
-        PromptTokenizer.tokenize(slide.mergedPositive + "\n" + slide.mergedNegative).usedKinds
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            val sizeTag = slide.primaryPrompt?.params?.get("size")?.substringBefore('(')?.trim().orEmpty()
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = slide.documentTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                    Text(
-                        text = "${slide.packName} · ${slide.image.caption.ifBlank { slide.image.sourceRef }}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    RatingPill(level = slide.image.rating, compact = false)
-                    if (sizeTag.isNotBlank()) {
-                        SizeTagPill(sizeText = sizeTag, compact = false)
-                    }
-                }
-            }
-
-            if (usedKinds.isNotEmpty()) {
-                DyeLegendRow(usedKinds = usedKinds)
-            }
-
-            val prompt = slide.primaryPrompt
-            if (prompt != null && prompt.params.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    prompt.params.forEach { (k, v) ->
-                        val label = Naiv5Parser.paramLabels[k] ?: k
-                        val displayVal = if (v == "true") "开" else v
-                        AssistChip(
-                            onClick = {},
-                            label = { Text("$label: $displayVal", fontSize = 12.sp) },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            },
-                            colors = AssistChipDefaults.assistChipColors(),
-                        )
-                    }
-                }
-            }
-
-            if (slide.mergedPositive.isNotBlank()) {
-                CopyablePromptBlock(
-                    title = "正向提示词",
-                    text = slide.mergedPositive,
-                    accentColor = Color(0xFF6366F1),
-                    onCopied = onCopied,
-                )
-            }
-
-            if (slide.mergedNegative.isNotBlank()) {
-                CopyablePromptBlock(
-                    title = "负向提示词",
-                    text = slide.mergedNegative,
-                    accentColor = Color(0xFFEF4444),
-                    onCopied = onCopied,
-                )
-            }
-
-            prompt?.characters?.forEach { ch ->
-                if (ch.prompt.isNotBlank()) {
-                    val posText = if (ch.position.isNotBlank()) " (${ch.position})" else ""
-                    CopyablePromptBlock(
-                        title = "角色 ${ch.index}$posText",
-                        text = ch.prompt,
-                        accentColor = Color(0xFF10B981),
-                        onCopied = onCopied,
-                    )
-                }
-            }
-
-            if (prompt != null && prompt.description.isNotBlank()) {
-                CopyablePromptBlock(
-                    title = "描述",
-                    text = prompt.description,
-                    accentColor = Color(0xFF38BDF8),
-                    onCopied = onCopied,
-                )
-            }
-
-            if (slide.drawCommand.isNotBlank()) {
-                CopyablePromptBlock(
-                    title = "Bot 绘图指令 (novelaiv5 draw)",
-                    text = slide.drawCommand,
-                    accentColor = Color(0xFFF59E0B),
-                    onCopied = onCopied,
-                )
-            }
-
-            if (slide.note.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = "备注：${slide.note}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(14.dp),
-                    )
-                }
-            }
-
-            if (document != null) {
-                Button(
-                    onClick = onOpenDocument,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("查看完整 .naiv5 文档 (${document.images.size} 张图)")
                 }
             }
         }
