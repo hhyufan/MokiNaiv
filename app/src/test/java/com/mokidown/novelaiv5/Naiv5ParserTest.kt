@@ -1,0 +1,139 @@
+package com.mokidown.novelaiv5
+
+import com.mokidown.novelaiv5.model.FileRating
+import com.mokidown.novelaiv5.model.RatingLevel
+import com.mokidown.novelaiv5.parser.DyeKind
+import com.mokidown.novelaiv5.parser.Naiv5Parser
+import com.mokidown.novelaiv5.parser.NaturalSort
+import com.mokidown.novelaiv5.parser.PromptTokenizer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class Naiv5ParserTest {
+
+    @Test
+    fun parsesRatingStarsAndVisibility() {
+        val r18 = Naiv5Parser.readFileRating("@rating: R-18\nnovelaiv5 draw girl")
+        assertEquals(RatingLevel.R_18, r18.level)
+        assertEquals(0, r18.stars)
+
+        val visHidden = Naiv5Parser.resolveFileRatingVisibility(r18, RatingLevel.R_15)
+        assertTrue(visHidden.hidden)
+
+        val r18Double = Naiv5Parser.readFileRating("@rating: R-18**\nnovelaiv5 draw girl")
+        assertEquals(RatingLevel.R_18, r18Double.level)
+        assertEquals(2, r18Double.stars)
+
+        val visForced = Naiv5Parser.resolveFileRatingVisibility(r18Double, RatingLevel.R_15)
+        assertFalse(visForced.hidden)
+        assertEquals(RatingLevel.R_18, visForced.imageRatingLimit)
+    }
+
+    @Test
+    fun parsesBotDrawCommandAndImages() {
+        val doc = Naiv5Parser.parseDocument(
+            fileName = "test.naiv5",
+            text = """
+                @title: 雨夜少女
+                @rating: R-12
+                @note: 测试备注
+
+                novelaiv5 draw --steps 28 --size Portrait --scale 6.0 --cfg-rescale 0.15 A girl in rain, 1.3::neon::, artist:ask -n "lowres, blurry"
+
+                ![霓虹封面 | rating:R-12](assets/cover.png)
+                >> image: assets/alt.webp | rating: R-18 | caption: 备用图
+            """.trimIndent(),
+        )
+
+        assertEquals("雨夜少女", doc.displayTitle)
+        assertEquals(RatingLevel.R_12, doc.rating.level)
+        assertEquals("测试备注", doc.note)
+        assertEquals(1, doc.prompts.size)
+        val prompt = doc.prompts.first()
+        assertEquals("28", prompt.params["steps"])
+        assertEquals("Portrait", prompt.params["size"])
+        assertEquals("6.0", prompt.params["scale"])
+        assertEquals("0.15", prompt.params["cfg_rescale"])
+        assertTrue(prompt.positive.contains("1.3::neon::"))
+        assertEquals("lowres, blurry", prompt.negative)
+
+        assertEquals(2, doc.images.size)
+        assertEquals("霓虹封面", doc.images[0].caption)
+        assertEquals(RatingLevel.R_12, doc.images[0].rating)
+        assertEquals("assets/cover.png", doc.images[0].sourceRef)
+        assertEquals("备用图", doc.images[1].caption)
+        assertEquals(RatingLevel.R_18, doc.images[1].rating)
+    }
+
+    @Test
+    fun parsesStructuredBracketsAndTokenizesDyeKinds() {
+        val doc = Naiv5Parser.parseDocument(
+            fileName = "multi.naiv5",
+            text = """
+                [settings]
+                steps = 28
+                sampler = Euler Ancestral
+
+                [base]
+                Two girls under starry sky, 1.2::glow::, [soft clouds], artist:wlop
+                Text: STARRY NIGHT
+
+                [character 1 | position: left]
+                Silver hair, source#hug
+
+                [character 2 | position: right]
+                Blue ribbon, target#hug
+
+                [uc]
+                -0.8::oversaturated::, bad hands
+            """.trimIndent(),
+        )
+
+        val prompt = doc.prompts.single()
+        assertEquals(2, prompt.characters.size)
+        assertEquals("left", prompt.characters[0].position)
+        val (pos, neg) = Naiv5Parser.mergePromptSections(prompt)
+        val tokenized = PromptTokenizer.tokenize("$pos\n$neg")
+
+        assertTrue(DyeKind.POS in tokenized.usedKinds)
+        assertTrue(DyeKind.WEAK in tokenized.usedKinds)
+        assertTrue(DyeKind.ARTIST in tokenized.usedKinds)
+        assertTrue(DyeKind.TEXT in tokenized.usedKinds)
+        assertTrue(DyeKind.INTER in tokenized.usedKinds)
+        assertTrue(DyeKind.NEG in tokenized.usedKinds)
+
+        val cmd = Naiv5Parser.buildDrawCommand(prompt)
+        assertTrue(cmd.startsWith("novelaiv5 draw --steps 28"))
+        assertTrue(cmd.contains("-n "))
+    }
+
+    @Test
+    fun sortsNumberedNaiv5FilesNaturally() {
+        val raw = listOf("10-b.naiv5", "93-c.naiv5", "3-a.naiv5", "40-d.naiv5")
+        val sorted = raw.sortedWith { a, b -> NaturalSort.compare(a, b) }
+        assertEquals(listOf("3-a.naiv5", "10-b.naiv5", "40-d.naiv5", "93-c.naiv5"), sorted)
+    }
+
+    @Test
+    fun parsesMultiImageR18FileAndInheritsFileRatingWhenImageAltOmitsRating() {
+        val doc = Naiv5Parser.parseDocument(
+            fileName = "23-group.naiv5",
+            text = """
+                @rating: R-18
+
+                novelaiv5 draw
+                Character: 1girl
+                Description: test
+
+                ![23-07-test.png | rating:R-18](./assets/23-07-test.png)
+                ![unrated-in-r18.png](./assets/unrated.png)
+            """.trimIndent(),
+        )
+        assertEquals(RatingLevel.R_18, doc.rating.level)
+        assertEquals(2, doc.images.size)
+        assertEquals(RatingLevel.R_18, doc.images[0].rating)
+        assertEquals(RatingLevel.R_18, doc.images[1].rating)
+    }
+}

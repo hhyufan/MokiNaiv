@@ -1,0 +1,35 @@
+# Gradle
+.gradle/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Kotlin
+.kotlin/
+*.class
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Local machine
+local.properties
+.DS_Store
+Thumbs.db
+
+# Android outputs and signing material
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Local reference screenshots
+待修复问题.jpg
+待播放内容2.jpg
+
+# Local reference screenshots
+app/待修改.jpg
