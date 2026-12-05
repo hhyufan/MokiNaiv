@@ -64,7 +64,7 @@ MokiNaiv 与 MokiDown 共享同一套内容组织方式：
 | :---: |
 | ![幻灯片预览](screenshots/slideshow.png) |
 
-截图来自 Android 模拟器实际界面，仅使用 converted 示例库内容；在 R-15 显示上限下，R-18 内容只以朦胧占位展示。
+截图来自 Android 模拟器实际界面，使用 converted 中的 1-、2-、42- 示例；G、R-12、R-15 内容可见，R-18 内容只以朦胧占位展示。
 
 ## 快速开始
 
