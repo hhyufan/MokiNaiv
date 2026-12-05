@@ -56,15 +56,21 @@ MokiNaiv 与 MokiDown 共享同一套内容组织方式：
 
 ## 界面截图
 
-| 图库 | 文档详情 |
+截图按设置步骤演示：关闭过滤占位 → 开启过滤占位 → 在 R-12 下临时查看 R-15 → 切换到 R-15。
+
+| R-12，关闭已过滤图片占位 | R-12，开启已过滤图片占位 |
 | :---: | :---: |
-| ![图库](screenshots/library.png) | ![文档详情](screenshots/detail.png) |
+| ![关闭过滤占位](screenshots/library-filter-off.png) | ![开启过滤占位](screenshots/library-filter-on.png) |
 
-| 幻灯片预览 |
+| 在 R-12 下临时查看 R-15 | 切换到 R-15 后 |
+| :---: | :---: |
+| ![临时查看 R-15](screenshots/slideshow-r15-temp.png) | ![切换到 R-15](screenshots/library-r15.png) |
+
+| 文档详情（1- 示例） |
 | :---: |
-| ![幻灯片预览](screenshots/slideshow.png) |
+| ![文档详情](screenshots/detail.png) |
 
-截图来自 Android 模拟器实际界面，使用 converted 中的 1-、2-、42- 示例；G、R-12、R-15 内容可见，R-18 内容只以朦胧占位展示。
+截图来自 Android 模拟器实际界面，使用 converted 中的 1-、2-、42- 示例。R-18 内容只以朦胧占位展示，不显示「临时查看此图」。
 
 ## 快速开始
 
