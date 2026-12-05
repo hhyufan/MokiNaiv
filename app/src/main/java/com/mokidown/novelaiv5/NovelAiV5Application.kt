@@ -8,8 +8,11 @@ import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.mokidown.novelaiv5.data.LibraryRepository
 
 class NovelAiV5Application : Application(), ImageLoaderFactory {
+    val libraryRepository by lazy { LibraryRepository(this) }
+
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
             .components {

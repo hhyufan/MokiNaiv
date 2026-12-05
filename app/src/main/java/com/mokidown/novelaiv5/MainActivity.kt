@@ -10,16 +10,22 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.mokidown.novelaiv5.model.LibrarySelection
+import com.mokidown.novelaiv5.ui.components.MokiToast
+import com.mokidown.novelaiv5.ui.screens.CreateDocumentScreen
 import com.mokidown.novelaiv5.ui.screens.DocumentDetailScreen
 import com.mokidown.novelaiv5.ui.screens.LibraryScreen
 import com.mokidown.novelaiv5.ui.screens.SettingsSheet
@@ -35,7 +41,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleIncomingIntent(intent)
+        if (savedInstanceState == null) handleIncomingIntent(intent)
 
         setContent {
             NovelAiV5Theme {
@@ -46,21 +52,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIncomingIntent(intent)
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent == null) return
-        val uris = mutableListOf<Uri>()
-        intent.data?.let { uris.add(it) }
-        intent.clipData?.let { clip ->
-            for (i in 0 until clip.itemCount) {
-                clip.getItemAt(i).uri?.let { uris.add(it) }
+        val incoming = intent ?: return
+        if (incoming.action !in setOf(Intent.ACTION_VIEW, Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) return
+        val uris = buildSet {
+            incoming.data?.let(::add)
+            incoming.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let(::add)
+            }
+            if (incoming.action == Intent.ACTION_SEND_MULTIPLE) {
+                IntentCompat.getParcelableArrayListExtra(incoming, Intent.EXTRA_STREAM, Uri::class.java)?.let(::addAll)
+            } else {
+                IntentCompat.getParcelableExtra(incoming, Intent.EXTRA_STREAM, Uri::class.java)?.let(::add)
             }
         }
-        if (uris.isNotEmpty() && intent.action in setOf(Intent.ACTION_VIEW, Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) {
-            viewModel.importFiles(uris.distinct())
-        }
+        viewModel.importFiles(uris.filter { it.scheme == "content" || it.scheme == "file" })
     }
 }
 
@@ -69,6 +79,16 @@ private fun NovelAiV5App(viewModel: MainViewModel) {
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showSettings by remember { mutableStateOf(false) }
+    var exportIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var exportImagesOnly by rememberSaveable { mutableStateOf(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { destination ->
+        val selection = LibrarySelection(exportIds, exportImagesOnly)
+        exportIds = arrayListOf()
+        if (destination != null && selection.ids.isNotEmpty()) viewModel.exportSelection(selection, destination)
+    }
 
     val multiFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
@@ -115,18 +135,12 @@ private fun NovelAiV5App(viewModel: MainViewModel) {
                 onUpdateMaxRating = { rating ->
                     viewModel.updateSettings { it.copy(maxRatingLevel = rating) }
                 },
-                onImportZipOrFiles = {
-                    multiFileLauncher.launch(
-                        arrayOf(
-                            "application/zip",
-                            "application/x-zip-compressed",
-                            "application/octet-stream",
-                            "text/*",
-                            "image/*",
-                        ),
-                    )
-                },
+                onImportZipOrFiles = { multiFileLauncher.launch(arrayOf("*/*")) },
                 onImportFolder = { folderTreeLauncher.launch(null) },
+                onCreateDocument = {
+                    viewModel.clearCreationResult()
+                    navController.navigate("create")
+                },
                 onOpenSlideshow = { startIndex, shuffle, autoPlay, docId ->
                     val encodedDoc = docId ?: "ALL"
                     navController.navigate("slideshow/$encodedDoc/$startIndex/$shuffle/$autoPlay")
@@ -135,7 +149,30 @@ private fun NovelAiV5App(viewModel: MainViewModel) {
                     navController.navigate("document/$docId")
                 },
                 onOpenSettings = { showSettings = true },
-                onConsumeMessage = viewModel::consumeStatusMessage,
+                onExportSelection = { selection ->
+                    exportIds = ArrayList(selection.ids)
+                    exportImagesOnly = selection.imagesOnly
+                    exportLauncher.launch(viewModel.exportName(selection))
+                },
+                onDeleteSelection = viewModel::deleteSelection,
+            )
+        }
+
+        composable("create") {
+            val createdId = uiState.createdDocumentId
+            LaunchedEffect(createdId) {
+                if (createdId != null) {
+                    viewModel.clearCreationResult()
+                    navController.navigate("document/$createdId") {
+                        popUpTo("create") { inclusive = true }
+                    }
+                }
+            }
+            CreateDocumentScreen(
+                isSaving = uiState.isCreatingDocument,
+                error = uiState.creationError,
+                onBack = { navController.popBackStack() },
+                onSave = viewModel::createDocument,
             )
         }
 
@@ -148,6 +185,7 @@ private fun NovelAiV5App(viewModel: MainViewModel) {
                 navArgument("autoPlay") { type = NavType.BoolType },
             ),
         ) { backStackEntry ->
+            if (uiState.isLoading) return@composable
             val docIdArg = backStackEntry.arguments?.getString("docId") ?: "ALL"
             val startIndex = backStackEntry.arguments?.getInt("startIndex") ?: 0
             val shuffle = backStackEntry.arguments?.getBoolean("shuffle") ?: false
@@ -168,14 +206,12 @@ private fun NovelAiV5App(viewModel: MainViewModel) {
                 documentsById = documentsById,
                 initialIndex = startIndex,
                 autoPlayOnStart = autoPlay,
-                pureImageMode = uiState.viewMode == LibraryViewMode.ALL_IMAGES,
+                pureImageMode = onlyDocId == null && uiState.viewMode == LibraryViewMode.ALL_IMAGES,
                 settings = uiState.settings,
                 onBack = { navController.popBackStack() },
-                onOpenDocument = { targetDocId ->
-                    navController.navigate("document/$targetDocId")
-                },
                 onToggleFavorite = viewModel::toggleFavorite,
                 onUpdateImageRating = viewModel::updateImageRating,
+                onCopied = viewModel::showCopied,
             )
         }
 
@@ -194,6 +230,13 @@ private fun NovelAiV5App(viewModel: MainViewModel) {
                 },
                 onToggleFavorite = { viewModel.toggleFavorite(docId) },
                 onSaveNote = { nextNote -> viewModel.updateNote(docId, nextNote) },
+                onCopied = viewModel::showCopied,
+                isDeleting = uiState.isManagingSelection,
+                onDeleteDocument = {
+                    viewModel.deleteSelection(LibrarySelection(listOf(docId))) {
+                        if (navController.currentBackStackEntry?.id == backStackEntry.id) navController.popBackStack()
+                    }
+                },
                 onUpdateImageRating = { imgId, rating ->
                     viewModel.updateImageRating(docId, imgId, rating)
                 },
@@ -211,4 +254,5 @@ private fun NovelAiV5App(viewModel: MainViewModel) {
             onDismiss = { showSettings = false },
         )
     }
+    MokiToast(uiState.statusMessage, viewModel::consumeStatusMessage)
 }

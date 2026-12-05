@@ -1,9 +1,12 @@
 package com.mokidown.novelaiv5.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,17 +64,16 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,20 +82,23 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.mokidown.novelaiv5.R
+import com.mokidown.novelaiv5.model.LibrarySelection
 import com.mokidown.novelaiv5.model.Naiv5Document
 import com.mokidown.novelaiv5.model.PromptPack
 import com.mokidown.novelaiv5.model.RatingLevel
 import com.mokidown.novelaiv5.model.SlideItem
 import com.mokidown.novelaiv5.parser.Naiv5Parser
+import com.mokidown.novelaiv5.ui.components.DeleteFilesDialog
 import com.mokidown.novelaiv5.ui.components.DyedPromptPreviewText
 import com.mokidown.novelaiv5.ui.components.RatingPickerButton
 import com.mokidown.novelaiv5.ui.components.RatingPill
@@ -116,83 +121,112 @@ fun LibraryScreen(
     onUpdateMaxRating: (RatingLevel) -> Unit,
     onImportZipOrFiles: () -> Unit,
     onImportFolder: () -> Unit,
+    onCreateDocument: () -> Unit,
     onOpenSlideshow: (startIndex: Int, shuffle: Boolean, autoPlay: Boolean, onlyDocumentId: String?) -> Unit,
     onOpenDocument: (String) -> Unit,
     onOpenSettings: () -> Unit,
-    onConsumeMessage: () -> Unit,
+    onExportSelection: (LibrarySelection) -> Unit,
+    onDeleteSelection: (LibrarySelection, () -> Unit) -> Unit,
 ) {
-    val snackbarHostState = remember { SnackbarHostState() }
     var showImportSheet by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<LibrarySelection?>(null) }
+    var selectedIds by rememberSaveable(uiState.viewMode, uiState.selectedPackId, uiState.onlyFavorites, uiState.searchQuery) {
+        mutableStateOf(arrayListOf<String>())
+    }
+    val docs = uiState.visibleDocuments
+    val imagesOnly = uiState.viewMode == LibraryViewMode.ALL_IMAGES
+    val visibleIds = if (imagesOnly) allSlides.map { it.id } else docs.map { it.id }
+    val visibleKeys = visibleIds.toSet()
+    val selection = LibrarySelection(selectedIds.filter { it in visibleKeys }, imagesOnly)
+    val selected = selection.ids.toSet()
+    val isSelecting = selected.isNotEmpty()
+    val selectAll = selected.size != visibleIds.size
+    val canAct = !uiState.isManagingSelection && !uiState.isImporting
 
-    LaunchedEffect(uiState.statusMessage) {
-        val msg = uiState.statusMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
-        onConsumeMessage()
+    fun toggle(id: String) {
+        if (!canAct) return
+        selectedIds = ArrayList(if (id in selected) selection.ids - id else selection.ids + id)
     }
 
-    val docs = uiState.visibleDocuments
+    BackHandler(enabled = isSelecting) {
+        if (canAct) selectedIds = arrayListOf()
+    }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape),
-                            contentAlignment = Alignment.Center,
+            if (isSelecting) {
+                SelectionTopBar(
+                    count = selected.size,
+                    selectAll = selectAll,
+                    enabled = canAct,
+                    onCancel = { selectedIds = arrayListOf() },
+                    onSelectAll = {
+                        selectedIds = if (selectAll) ArrayList((selection.ids + visibleIds).distinct()) else arrayListOf()
+                    },
+                    onExport = { onExportSelection(selection) },
+                    onDelete = { pendingDelete = selection },
+                )
+            } else {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                    ),
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Image(
-                                painter = painterResource(R.drawable.novelai_mark),
-                                contentDescription = null,
-                                modifier = Modifier.size(34.dp),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.novelai_mark),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(34.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "MokiNaiv",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "${docs.size} 份提示词 · ${allSlides.size} 张幻灯片",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
-                        Column {
-                            Text(
-                                text = "MokiNaiv",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = "${docs.size} 份提示词 · ${allSlides.size} 张幻灯片",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                    },
+                    actions = {
+                        RatingPickerButton(
+                            current = uiState.settings.maxRatingLevel,
+                            compact = false,
+                            onSelect = onUpdateMaxRating,
+                        )
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(Icons.Rounded.Settings, contentDescription = "设置")
                         }
-                    }
-                },
-                actions = {
-                    RatingPickerButton(
-                        current = uiState.settings.maxRatingLevel,
-                        compact = false,
-                        onSelect = onUpdateMaxRating,
-                    )
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "设置")
-                    }
-                },
-            )
+                    },
+                )
+            }
         },
         floatingActionButton = {
-            // Only keep the + icon on the bottom-right FAB
-            FloatingActionButton(
-                onClick = { showImportSheet = true },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "批量导入",
-                )
+            if (!isSelecting && !uiState.isManagingSelection) {
+                FloatingActionButton(
+                    onClick = { showImportSheet = true },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "添加到图库",
+                    )
+                }
             }
         },
     ) { innerPadding ->
@@ -220,94 +254,96 @@ fun LibraryScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            // 1. Hero Slideshow Launcher Card
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                SlideshowHeroCard(
-                    slides = allSlides,
-                    onStartSlideshow = { onOpenSlideshow(0, false, true, null) },
-                    onStartShuffle = { onOpenSlideshow(0, true, true, null) },
-                    onOpenImport = { showImportSheet = true },
-                )
-            }
-
-            // 2. Single-line compact Search Bar + Borderless Category Dropdown & View Switcher
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = uiState.searchQuery,
-                        onValueChange = onSearchChange,
-                        placeholder = {
-                            Text(
-                                text = "搜索提示词、画师或图包…",
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (uiState.searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { onSearchChange("") }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "清空")
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        maxLines = 1,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth(),
+            if (!isSelecting) {
+                // 1. Hero Slideshow Launcher Card
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    SlideshowHeroCard(
+                        slides = allSlides,
+                        onStartSlideshow = { onOpenSlideshow(0, false, true, null) },
+                        onStartShuffle = { onOpenSlideshow(0, true, true, null) },
+                        onOpenImport = { showImportSheet = true },
                     )
+                }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        // Borderless & backgroundless dropdown switcher for All / Favorites / Packs
-                        CategoryDropdownSelector(
-                            packs = uiState.packs,
-                            selectedPackId = uiState.selectedPackId,
-                            onlyFavorites = uiState.onlyFavorites,
-                            onSelectAll = {
-                                onSelectPack(null)
-                                if (uiState.onlyFavorites) onToggleFavorites()
+                // 2. Single-line compact Search Bar + Borderless Category Dropdown & View Switcher
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = uiState.searchQuery,
+                            onValueChange = onSearchChange,
+                            placeholder = {
+                                Text(
+                                    text = "搜索提示词、图包或分级…",
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             },
-                            onSelectFavorites = {
-                                onSelectPack(null)
-                                if (!uiState.onlyFavorites) onToggleFavorites()
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (uiState.searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { onSearchChange("") }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "清空")
+                                    }
+                                }
                             },
-                            onSelectPack = { packId ->
-                                if (uiState.onlyFavorites) onToggleFavorites()
-                                onSelectPack(packId)
-                            },
-                            modifier = Modifier.weight(1f, fill = false),
+                            singleLine = true,
+                            maxLines = 1,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         )
 
-                        SingleChoiceSegmentedButtonRow {
-                            SegmentedButton(
-                                selected = uiState.viewMode == LibraryViewMode.PACK_CARDS,
-                                onClick = { onChangeViewMode(LibraryViewMode.PACK_CARDS) },
-                                shape = SegmentedButtonDefaults.itemShape(0, 2),
-                                icon = {
-                                    Icon(
-                                        Icons.Rounded.AutoAwesomeMotion,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            // Borderless & backgroundless dropdown switcher for All / Favorites / Packs
+                            CategoryDropdownSelector(
+                                packs = uiState.packs,
+                                selectedPackId = uiState.selectedPackId,
+                                onlyFavorites = uiState.onlyFavorites,
+                                onSelectAll = {
+                                    onSelectPack(null)
+                                    if (uiState.onlyFavorites) onToggleFavorites()
                                 },
-                            ) { Text("卡片", fontSize = 12.sp) }
-                            SegmentedButton(
-                                selected = uiState.viewMode == LibraryViewMode.ALL_IMAGES,
-                                onClick = { onChangeViewMode(LibraryViewMode.ALL_IMAGES) },
-                                shape = SegmentedButtonDefaults.itemShape(1, 2),
-                                icon = {
-                                    Icon(
-                                        Icons.Rounded.GridView,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
+                                onSelectFavorites = {
+                                    onSelectPack(null)
+                                    if (!uiState.onlyFavorites) onToggleFavorites()
                                 },
-                            ) { Text("纯图", fontSize = 12.sp) }
+                                onSelectPack = { packId ->
+                                    if (uiState.onlyFavorites) onToggleFavorites()
+                                    onSelectPack(packId)
+                                },
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+
+                            SingleChoiceSegmentedButtonRow {
+                                SegmentedButton(
+                                    selected = uiState.viewMode == LibraryViewMode.PACK_CARDS,
+                                    onClick = { onChangeViewMode(LibraryViewMode.PACK_CARDS) },
+                                    shape = SegmentedButtonDefaults.itemShape(0, 2),
+                                    icon = {
+                                        Icon(
+                                            Icons.Rounded.AutoAwesomeMotion,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                ) { Text("卡片", fontSize = 12.sp) }
+                                SegmentedButton(
+                                    selected = uiState.viewMode == LibraryViewMode.ALL_IMAGES,
+                                    onClick = { onChangeViewMode(LibraryViewMode.ALL_IMAGES) },
+                                    shape = SegmentedButtonDefaults.itemShape(1, 2),
+                                    icon = {
+                                        Icon(
+                                            Icons.Rounded.GridView,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                ) { Text("纯图", fontSize = 12.sp) }
+                            }
                         }
                     }
                 }
@@ -323,7 +359,10 @@ fun LibraryScreen(
                     itemsIndexed(allSlides, key = { _, slide -> slide.id }) { idx, slide ->
                         SlideGridTile(
                             slide = slide,
-                            onClick = { onOpenSlideshow(idx, false, false, null) },
+                            selectionActive = isSelecting,
+                            isSelected = slide.id in selected,
+                            onClick = { if (isSelecting) toggle(slide.id) else onOpenSlideshow(idx, false, false, null) },
+                            onLongClick = { toggle(slide.id) },
                         )
                     }
                 }
@@ -342,7 +381,10 @@ fun LibraryScreen(
                             doc = doc,
                             fileHidden = vis.hidden,
                             imageRatingLimit = vis.imageRatingLimit,
-                            onOpenDocument = { onOpenDocument(doc.id) },
+                            selectionActive = isSelecting,
+                            isSelected = doc.id in selected,
+                            onOpenDocument = { if (isSelecting) toggle(doc.id) else onOpenDocument(doc.id) },
+                            onLongClick = { toggle(doc.id) },
                             onPlaySlideshow = { onOpenSlideshow(0, false, true, doc.id) },
                         )
                     }
@@ -350,7 +392,7 @@ fun LibraryScreen(
             }
         }
 
-        if (uiState.isImporting) {
+        if (uiState.isImporting || uiState.isManagingSelection) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -370,13 +412,24 @@ fun LibraryScreen(
                     ) {
                         CircularProgressIndicator()
                         Text(
-                            text = uiState.importStatusText.ifBlank { "正在导入…" },
+                            text = if (uiState.isImporting) uiState.importStatusText.ifBlank { "正在导入…" } else "正在处理文件…",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
                 }
             }
         }
+    }
+
+    pendingDelete?.let { pending ->
+        DeleteFilesDialog(
+            count = pending.ids.size,
+            onDismiss = { pendingDelete = null },
+            onDelete = {
+                pendingDelete = null
+                onDeleteSelection(pending) { selectedIds = arrayListOf() }
+            },
+        )
     }
 
     if (showImportSheet) {
@@ -391,19 +444,23 @@ fun LibraryScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = "批量导入 MokiNaiv 资源",
+                    text = "添加到图库",
                     style = MaterialTheme.typography.titleLarge,
                 )
-                Text(
-                    text = "支持多选 .zip 压缩包（含 .naiv5 与配图）、直接多选 .naiv5 后缀文件及 PNG/JPG/WebP 图片，或选择整个目录。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                ImportOptionTile(
+                    icon = Icons.Rounded.Add,
+                    title = "新建 .naiv5",
+                    subtitle = "录入 Bot 源码、示例图、分级和备注",
+                    onClick = {
+                        showImportSheet = false
+                        onCreateDocument()
+                    },
                 )
 
                 ImportOptionTile(
                     icon = Icons.Rounded.FolderZip,
                     title = "批量导入 ZIP 压缩包 / 多选文件",
-                    subtitle = "支持一次勾选多个 .zip、.naiv5 和图片，自动匹配相对路径与同名前缀图片",
+                    subtitle = "从下载、设备存储或其他文件来源多选 ZIP、.naiv5 和图片",
                     onClick = {
                         showImportSheet = false
                         onImportZipOrFiles()
@@ -421,6 +478,37 @@ fun LibraryScreen(
             }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SelectionTopBar(
+    count: Int,
+    selectAll: Boolean,
+    enabled: Boolean,
+    onCancel: () -> Unit,
+    onSelectAll: () -> Unit,
+    onExport: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    TopAppBar(
+        title = { Text("已选 $count 项", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        navigationIcon = {
+            IconButton(onClick = onCancel, enabled = enabled) {
+                Icon(Icons.Rounded.Close, contentDescription = "退出选择")
+            }
+        },
+        actions = {
+            TextButton(onClick = onSelectAll, enabled = enabled) { Text(if (selectAll) "全选" else "取消全选") }
+            TextButton(onClick = onExport, enabled = enabled) { Text("导出") }
+            TextButton(
+                onClick = onDelete,
+                enabled = enabled,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text("删除") }
+        },
+    )
 }
 
 @Composable
@@ -616,7 +704,7 @@ private fun SlideshowHeroCard(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "全屏滑动 · 双指缩放 · 薄涂染色提示词与一键复制",
+                        text = "全屏滑动 · 双指缩放 · 一键复制提示词",
                         color = Color.White.copy(alpha = 0.78f),
                         fontSize = 12.sp,
                         maxLines = 1,
@@ -667,12 +755,16 @@ private fun SlideshowHeroCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DocumentGalleryCard(
     doc: Naiv5Document,
     fileHidden: Boolean,
     imageRatingLimit: RatingLevel,
+    selectionActive: Boolean,
+    isSelected: Boolean,
     onOpenDocument: () -> Unit,
+    onLongClick: () -> Unit,
     onPlaySlideshow: () -> Unit,
 ) {
     val firstAllowed = if (fileHidden) {
@@ -695,7 +787,8 @@ private fun DocumentGalleryCard(
         shape = RoundedCornerShape(18.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpenDocument),
+            .then(selectionDecoration(selectionActive, isSelected, 18))
+            .combinedClickable(onClick = onOpenDocument, onLongClickLabel = "选择文件", onLongClick = onLongClick),
     ) {
         Column {
             Box(
@@ -758,7 +851,9 @@ private fun DocumentGalleryCard(
                         }
                     }
 
-                    if (doc.images.isNotEmpty()) {
+                    if (selectionActive) {
+                        FileSelectionMark(isSelected)
+                    } else if (doc.images.isNotEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = Color(0xAA0A0C18),
@@ -785,7 +880,7 @@ private fun DocumentGalleryCard(
                     }
                 }
 
-                if (doc.images.isNotEmpty()) {
+                if (!selectionActive && doc.images.isNotEmpty()) {
                     Surface(
                         shape = CircleShape,
                         color = Color(0xCC13142C),
@@ -818,11 +913,9 @@ private fun DocumentGalleryCard(
                     fontWeight = FontWeight.SemiBold,
                 )
                 if (mergedPositive.isNotBlank()) {
-                    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
                     DyedPromptPreviewText(
                         text = mergedPositive,
                         maxLines = 2,
-                        darkSurface = isDark,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else if (doc.note.isNotBlank()) {
@@ -842,10 +935,14 @@ private fun DocumentGalleryCard(
 /**
  * Pure Image Mode card: displays the image, paired rating + size tags, and ONLY the image name (no prompt text).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SlideGridTile(
     slide: SlideItem,
+    selectionActive: Boolean,
+    isSelected: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val model = resolveCoilModel(slide.image.localPath, slide.image.sourceRef)
     val sizeParam = slide.primaryPrompt?.params?.get("size")?.substringBefore('(')?.trim().orEmpty()
@@ -857,7 +954,8 @@ private fun SlideGridTile(
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .then(selectionDecoration(selectionActive, isSelected, 16))
+            .combinedClickable(onClick = onClick, onLongClickLabel = "选择图片", onLongClick = onLongClick),
     ) {
         Column {
             Box(
@@ -884,6 +982,11 @@ private fun SlideGridTile(
                         modifier = Modifier.align(Alignment.Center),
                     )
                 }
+                if (selectionActive) {
+                    Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                        FileSelectionMark(isSelected)
+                    }
+                }
                 // Rating tag and Size tag grouped together
                 Row(
                     modifier = Modifier
@@ -906,6 +1009,34 @@ private fun SlideGridTile(
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun selectionDecoration(active: Boolean, checked: Boolean, radius: Int): Modifier {
+    if (!active) return Modifier
+    val outline = if (checked) {
+        Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(radius.dp))
+    } else {
+        Modifier
+    }
+    return outline.semantics { selected = checked }
+}
+
+@Composable
+private fun FileSelectionMark(checked: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.size(25.dp),
+        shape = CircleShape,
+        color = if (checked) colors.primary else Color(0xAA13142C),
+        border = androidx.compose.foundation.BorderStroke(1.dp, if (checked) colors.primary else Color.White.copy(alpha = 0.8f)),
+    ) {
+        if (checked) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.onPrimary, modifier = Modifier.size(17.dp))
+            }
         }
     }
 }

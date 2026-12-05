@@ -2,14 +2,21 @@ package com.mokidown.novelaiv5.data
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
+import android.util.AtomicFile
 import com.mokidown.novelaiv5.model.AppSettings
+import com.mokidown.novelaiv5.model.LibrarySearch
+import com.mokidown.novelaiv5.model.LibrarySelection
 import com.mokidown.novelaiv5.model.Naiv5Document
+import com.mokidown.novelaiv5.model.NewDocumentDraft
 import com.mokidown.novelaiv5.model.PromptPack
 import com.mokidown.novelaiv5.model.RatingLevel
 import com.mokidown.novelaiv5.model.SlideItem
+import com.mokidown.novelaiv5.model.imageSelectionId
 import com.mokidown.novelaiv5.parser.Naiv5Parser
 import com.mokidown.novelaiv5.parser.NaturalSort
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -17,6 +24,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 
 @Serializable
 data class LibrarySnapshot(
@@ -29,7 +38,9 @@ class LibraryRepository(context: Context) {
     private val appContext = context.applicationContext
     private val packsDir = File(appContext.filesDir, "packs").apply { mkdirs() }
     private val libraryFile = File(appContext.filesDir, "library_v1.json")
+    private val libraryStorage = AtomicFile(libraryFile)
     private val settingsFile = File(appContext.filesDir, "settings_v1.json")
+    private val sampleSeedFile = File(appContext.filesDir, "sample_pack_version.txt")
     private val importer = BatchImporter(appContext)
     private val mutex = Mutex()
 
@@ -42,19 +53,13 @@ class LibraryRepository(context: Context) {
     suspend fun loadInitialData(): Pair<LibrarySnapshot, AppSettings> = withContext(Dispatchers.IO) {
         mutex.withLock {
             val settings = readSettingsLocked()
-            var snapshot = readLibraryLocked()
-            if (snapshot.packs.isEmpty() && snapshot.documents.isEmpty() && !libraryFile.exists()) {
-                val (demoPack, demoDocs) = SamplePackSeeder.createDemoPack(packsDir)
-                snapshot = LibrarySnapshot(packs = listOf(demoPack), documents = demoDocs)
-                writeLibraryLocked(snapshot)
-            } else {
-                val healed = healSnapshotLocked(snapshot)
-                if (healed != snapshot) {
-                    snapshot = healed
-                    writeLibraryLocked(snapshot)
-                }
-            }
-            snapshot to settings
+            val snapshot = readLibraryLocked()
+            val reseed = readSampleSeedVersion() != SamplePackSeeder.SEED_VERSION
+            val reseeded = if (reseed) replaceDemoPackLocked(snapshot) else snapshot
+            val healed = healSnapshotLocked(reseeded)
+            if (reseed || healed != reseeded) writeLibraryLocked(healed)
+            if (reseed) writeSampleSeedVersion()
+            healed to settings
         }
     }
 
@@ -120,43 +125,52 @@ class LibraryRepository(context: Context) {
     suspend fun importUris(
         uris: List<Uri>,
         onProgress: (String) -> Unit = {},
-    ): Pair<LibrarySnapshot, ImportBatchResult> {
-        val result = importer.importMultipleUris(uris, packsDir, onProgress)
-        val snapshot = mutex.withLock {
-            val current = readLibraryLocked()
-            val incomingNames = result.packs.map { it.name }.toSet()
-            val replacedPacks = current.packs.filter { it.name in incomingNames }
-            replacedPacks.forEach { File(packsDir, it.id).deleteRecursively() }
-            val replacedIds = replacedPacks.map { it.id }.toSet()
-            val next = current.copy(
-                packs = result.packs + current.packs.filterNot { it.id in replacedIds },
-                documents = result.documents + current.documents.filterNot { it.packId in replacedIds },
-            )
-            writeLibraryLocked(next)
-            next
-        }
-        return snapshot to result
+    ): Pair<LibrarySnapshot, ImportBatchResult> = persistImport {
+        importer.importMultipleUris(uris, packsDir, onProgress)
     }
 
     suspend fun importFolderTree(
         treeUri: Uri,
         onProgress: (String) -> Unit = {},
-    ): Pair<LibrarySnapshot, ImportBatchResult> {
-        val result = importer.importFolderTree(treeUri, packsDir, onProgress)
-        val snapshot = mutex.withLock {
+    ): Pair<LibrarySnapshot, ImportBatchResult> = persistImport {
+        importer.importFolderTree(treeUri, packsDir, onProgress)
+    }
+
+    suspend fun createDocument(
+        draft: NewDocumentDraft,
+        imageUris: List<Uri>,
+    ): Pair<LibrarySnapshot, ImportBatchResult> = persistImport {
+        importer.createDocument(draft, imageUris, packsDir)
+    }
+
+    // Finish writing an import even if the activity that received the file is closed.
+    private suspend fun persistImport(
+        import: suspend () -> ImportBatchResult,
+    ): Pair<LibrarySnapshot, ImportBatchResult> = withContext(Dispatchers.IO + NonCancellable) {
+        mutex.withLock {
             val current = readLibraryLocked()
-            val incomingNames = result.packs.map { it.name }.toSet()
-            val replacedPacks = current.packs.filter { it.name in incomingNames }
-            replacedPacks.forEach { File(packsDir, it.id).deleteRecursively() }
-            val replacedIds = replacedPacks.map { it.id }.toSet()
+            val result = import()
+            val knownArchives = current.packs.mapNotNull { it.archiveSha256 }.toMutableSet()
+            val newPacks = result.packs.filter { pack ->
+                val hash = pack.archiveSha256
+                hash == null || knownArchives.add(hash)
+            }
+            val newIds = newPacks.mapTo(mutableSetOf()) { it.id }
+            val newDocs = result.documents.filter { it.packId in newIds }
             val next = current.copy(
-                packs = result.packs + current.packs.filterNot { it.id in replacedIds },
-                documents = result.documents + current.documents.filterNot { it.packId in replacedIds },
+                packs = newPacks + current.packs,
+                documents = newDocs + current.documents,
             )
-            writeLibraryLocked(next)
-            next
+            try {
+                if (newPacks.isNotEmpty()) writeLibraryLocked(next)
+            } catch (error: Exception) {
+                result.packs.forEach { File(packsDir, it.id).deleteRecursively() }
+                throw error
+            }
+            val duplicates = result.packs.filterNot { it.id in newIds }
+            duplicates.forEach { File(packsDir, it.id).deleteRecursively() }
+            next to result.copy(packs = newPacks, documents = newDocs, duplicateArchives = duplicates.size)
         }
-        return snapshot to result
     }
 
     suspend fun toggleFavorite(documentId: String): LibrarySnapshot = withContext(Dispatchers.IO) {
@@ -210,29 +224,124 @@ class LibraryRepository(context: Context) {
     suspend fun deletePack(packId: String): LibrarySnapshot = withContext(Dispatchers.IO) {
         mutex.withLock {
             val current = readLibraryLocked()
-            File(packsDir, packId).deleteRecursively()
             val next = current.copy(
                 packs = current.packs.filterNot { it.id == packId },
                 documents = current.documents.filterNot { it.packId == packId },
             )
             writeLibraryLocked(next)
+            File(packsDir, packId).deleteRecursively()
             next
         }
+    }
+
+    suspend fun deleteSelection(selection: LibrarySelection): Pair<LibrarySnapshot, Int> =
+        withContext(Dispatchers.IO + NonCancellable) {
+            mutex.withLock {
+                val current = readLibraryLocked()
+                val changedPacks = mutableSetOf<String>()
+                val removedFiles = mutableSetOf<File>()
+                var removed = 0
+                val documents = current.documents.mapNotNull { doc ->
+                    if (!selection.imagesOnly && doc.id in selection.keys) {
+                        removed++
+                        changedPacks.add(doc.packId)
+                        documentFiles(doc).forEach(removedFiles::add)
+                        return@mapNotNull null
+                    }
+                    if (!selection.imagesOnly) return@mapNotNull doc
+                    val deleted = doc.images.filter { imageSelectionId(doc.id, it.id) in selection.keys }
+                    if (deleted.isEmpty()) return@mapNotNull doc
+                    removed += deleted.size
+                    changedPacks.add(doc.packId)
+                    deleted.mapNotNullTo(removedFiles) { ownedFile(it.localPath) }
+                    val kept = doc.images - deleted.toSet()
+                    if (kept.isEmpty() && doc.prompts.isEmpty() && doc.rawContent.isBlank()) return@mapNotNull null
+                    val deletedLines = deleted.mapNotNull { it.lineIndex.takeIf { index -> index >= 0 } }.toSet()
+                    doc.copy(
+                        images = kept.map { image ->
+                            image.copy(lineIndex = image.lineIndex - deletedLines.count { it < image.lineIndex })
+                        },
+                        rawContent = doc.rawContent.lineSequence()
+                            .filterIndexed { index, _ -> index !in deletedLines }
+                            .joinToString("\n"),
+                    )
+                }
+                if (removed == 0) return@withLock current to 0
+                val byPack = documents.groupBy { it.packId }
+                val emptiedPacks = changedPacks.filterNot(byPack::containsKey)
+                val packs = current.packs.filterNot { it.id in emptiedPacks }.map { pack ->
+                    if (pack.id !in changedPacks) return@map pack
+                    val remaining = byPack.getValue(pack.id)
+                    pack.copy(
+                        documentCount = remaining.size,
+                        imageCount = remaining.sumOf { it.images.size },
+                        archiveSha256 = null,
+                    )
+                }
+                val next = LibrarySnapshot(packs, documents)
+                val retainedFiles = documents.flatMap { documentFiles(it) }.toSet()
+                writeLibraryLocked(next)
+                (removedFiles - retainedFiles).forEach { it.delete() }
+                emptiedPacks.forEach { id ->
+                    val dir = File(packsDir, id).canonicalFile
+                    if (dir.parentFile == packsDir.canonicalFile) dir.deleteRecursively()
+                }
+                next to removed
+            }
+        }
+
+    suspend fun exportSelection(selection: LibrarySelection, destination: Uri): LibraryExportResult =
+        withContext(Dispatchers.IO) {
+            val archive = File.createTempFile("moki-export-", ".zip", appContext.cacheDir)
+            try {
+                val result = mutex.withLock {
+                    val current = readLibraryLocked()
+                    archive.outputStream().use { output ->
+                        LibraryExporter.write(output, current.documents, selection) { ownedFile(it.localPath) }
+                    }
+                }
+                val destinationStream = appContext.contentResolver.openOutputStream(destination, "wt")
+                    ?: throw IOException("Cannot open export destination")
+                destinationStream.use { output -> archive.inputStream().use { it.copyTo(output) } }
+                result
+            } catch (error: Exception) {
+                // CreateDocument supplies a new file. Remove that empty or partial export if supported.
+                runCatching { DocumentsContract.deleteDocument(appContext.contentResolver, destination) }
+                throw error
+            } finally {
+                archive.delete()
+            }
+        }
+
+    private fun documentFiles(doc: Naiv5Document): List<File> = buildList {
+        doc.images.mapNotNullTo(this) { ownedFile(it.localPath) }
+        doc.relativePath.takeIf { it.isNotBlank() }?.let { path ->
+            ownedFile(File(File(packsDir, doc.packId), path).path)?.let(::add)
+        }
+    }
+
+    private fun ownedFile(path: String?): File? {
+        val file = path?.let { File(it).canonicalFile } ?: return null
+        return file.takeIf { it.isFile && it.path.startsWith(packsDir.canonicalPath + File.separator) }
     }
 
     suspend fun restoreDemoPack(): LibrarySnapshot = withContext(Dispatchers.IO) {
         mutex.withLock {
             val current = readLibraryLocked()
-            val (demoPack, demoDocs) = SamplePackSeeder.createDemoPack(packsDir)
-            val filteredPacks = current.packs.filterNot { it.id == SamplePackSeeder.DEMO_PACK_ID }
-            val filteredDocs = current.documents.filterNot { it.packId == SamplePackSeeder.DEMO_PACK_ID }
-            val next = current.copy(
-                packs = filteredPacks + demoPack,
-                documents = filteredDocs + demoDocs,
-            )
+            val next = replaceDemoPackLocked(current)
             writeLibraryLocked(next)
+            writeSampleSeedVersion()
             next
         }
+    }
+
+    /** Replaces the demo pack entries with a fresh copy of the samples bundled in the APK. */
+    private fun replaceDemoPackLocked(snapshot: LibrarySnapshot): LibrarySnapshot {
+        val (demoPack, demoDocs) = SamplePackSeeder.createDemoPack(appContext, packsDir)
+        return snapshot.copy(
+            packs = snapshot.packs.filterNot { it.id == SamplePackSeeder.DEMO_PACK_ID } + demoPack,
+            documents = snapshot.documents.filterNot { it.packId == SamplePackSeeder.DEMO_PACK_ID } + demoDocs,
+        )
     }
 
     fun buildSlides(
@@ -243,7 +352,7 @@ class LibraryRepository(context: Context) {
         onlyFavorites: Boolean = false,
         searchQuery: String = "",
     ): List<SlideItem> {
-        val query = searchQuery.trim().lowercase()
+        val search = LibrarySearch(searchQuery)
         val slides = mutableListOf<SlideItem>()
         val orderedDocs = documents.sortedWith { a, b -> NaturalSort.compare(a.fileName, b.fileName) }
 
@@ -255,31 +364,21 @@ class LibraryRepository(context: Context) {
             val visibility = Naiv5Parser.resolveFileRatingVisibility(doc.rating, settings.maxRatingLevel)
             if (visibility.hidden && !settings.showRedactedPlaceholders) continue
 
-            if (query.isNotEmpty()) {
-                val hay = buildString {
-                    append(doc.displayTitle).append(' ')
-                    append(doc.packName).append(' ')
-                    append(doc.note).append(' ')
-                    doc.prompts.forEach { p ->
-                        append(p.positive).append(' ').append(p.negative).append(' ')
-                    }
-                    doc.images.forEach { append(it.caption).append(' ') }
-                }.lowercase()
-                if (!hay.contains(query)) continue
-            }
+            if (!search.matchesText(doc)) continue
 
             val primaryPrompt = doc.prompts.firstOrNull()
             val (mergedPos, mergedNeg) = Naiv5Parser.mergePromptSections(primaryPrompt)
             val drawCmd = Naiv5Parser.buildDrawCommand(primaryPrompt)
 
             for (image in doc.images) {
+                if (!search.matchesImage(image.rating)) continue
                 val allowed = !visibility.hidden &&
                     Naiv5Parser.isRatingAllowed(image.rating, visibility.imageRatingLimit)
                 if (!allowed && !settings.showRedactedPlaceholders) continue
 
                 slides.add(
                     SlideItem(
-                        id = "${doc.id}::${image.id}",
+                        id = imageSelectionId(doc.id, image.id),
                         documentId = doc.id,
                         documentTitle = doc.displayTitle,
                         packName = doc.packName,
@@ -300,14 +399,37 @@ class LibraryRepository(context: Context) {
     }
 
     private fun readLibraryLocked(): LibrarySnapshot {
-        if (!libraryFile.exists()) return LibrarySnapshot()
-        return runCatching {
-            json.decodeFromString<LibrarySnapshot>(libraryFile.readText())
-        }.getOrDefault(LibrarySnapshot())
+        val stream = try {
+            libraryStorage.openRead()
+        } catch (error: FileNotFoundException) {
+            if (libraryFile.exists()) throw error
+            null
+        }
+        if (stream != null) return stream.bufferedReader().use { json.decodeFromString(it.readText()) }
+        val (demoPack, demoDocs) = SamplePackSeeder.createDemoPack(appContext, packsDir)
+        val snapshot = LibrarySnapshot(packs = listOf(demoPack), documents = demoDocs)
+        writeLibraryLocked(snapshot)
+        writeSampleSeedVersion()
+        return snapshot
+    }
+
+    private fun readSampleSeedVersion(): Int =
+        runCatching { sampleSeedFile.readText().trim().toInt() }.getOrDefault(0)
+
+    private fun writeSampleSeedVersion() {
+        runCatching { sampleSeedFile.writeText(SamplePackSeeder.SEED_VERSION.toString()) }
     }
 
     private fun writeLibraryLocked(snapshot: LibrarySnapshot) {
-        libraryFile.writeText(json.encodeToString(snapshot))
+        val data = json.encodeToString(snapshot).toByteArray()
+        val stream = libraryStorage.startWrite()
+        try {
+            stream.write(data)
+            libraryStorage.finishWrite(stream)
+        } catch (error: Exception) {
+            libraryStorage.failWrite(stream)
+            throw error
+        }
     }
 
     private fun readSettingsLocked(): AppSettings {

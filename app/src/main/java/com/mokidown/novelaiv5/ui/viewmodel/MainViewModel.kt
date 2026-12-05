@@ -2,22 +2,33 @@ package com.mokidown.novelaiv5.ui.viewmodel
 
 import android.app.Application
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.mokidown.novelaiv5.data.LibraryRepository
+import com.mokidown.novelaiv5.NovelAiV5Application
+import com.mokidown.novelaiv5.data.ImportBatchResult
 import com.mokidown.novelaiv5.data.LibrarySnapshot
 import com.mokidown.novelaiv5.model.AppSettings
+import com.mokidown.novelaiv5.model.LibrarySearch
+import com.mokidown.novelaiv5.model.LibrarySelection
 import com.mokidown.novelaiv5.model.Naiv5Document
+import com.mokidown.novelaiv5.model.NewDocumentDraft
 import com.mokidown.novelaiv5.model.PromptPack
 import com.mokidown.novelaiv5.model.RatingLevel
 import com.mokidown.novelaiv5.model.SlideItem
+import com.mokidown.novelaiv5.model.exportArchiveName
 import com.mokidown.novelaiv5.parser.Naiv5Parser
 import com.mokidown.novelaiv5.parser.NaturalSort
+import com.mokidown.novelaiv5.ui.components.MessageTone
+import com.mokidown.novelaiv5.ui.components.MokiMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 enum class LibraryViewMode {
     PACK_CARDS,
@@ -35,48 +46,55 @@ data class MainUiState(
     val onlyFavorites: Boolean = false,
     val searchQuery: String = "",
     val viewMode: LibraryViewMode = LibraryViewMode.PACK_CARDS,
-    val statusMessage: String? = null,
+    val statusMessage: MokiMessage? = null,
+    val isManagingSelection: Boolean = false,
+    val isCreatingDocument: Boolean = false,
+    val creationError: String? = null,
+    val createdDocumentId: String? = null,
 ) {
+    val categoryName: String
+        get() = if (onlyFavorites) "收藏" else packs.firstOrNull { it.id == selectedPackId }?.name ?: "全部"
+
     val visibleDocuments: List<Naiv5Document>
         get() {
-            val q = searchQuery.trim().lowercase()
+            val search = LibrarySearch(searchQuery)
             return documents.filter { doc ->
                 if (selectedPackId != null && doc.packId != selectedPackId) return@filter false
                 if (onlyFavorites && !doc.isFavorite) return@filter false
                 val vis = Naiv5Parser.resolveFileRatingVisibility(doc.rating, settings.maxRatingLevel)
                 if (vis.hidden && !settings.showRedactedPlaceholders) return@filter false
-                if (q.isNotEmpty()) {
-                    val match = doc.displayTitle.lowercase().contains(q) ||
-                        doc.packName.lowercase().contains(q) ||
-                        doc.note.lowercase().contains(q) ||
-                        doc.prompts.any {
-                            it.positive.lowercase().contains(q) || it.negative.lowercase().contains(q)
-                        } ||
-                        doc.images.any { it.caption.lowercase().contains(q) }
-                    if (!match) return@filter false
-                }
-                true
+                search.matchesDocument(doc)
             }.sortedWith { a, b -> NaturalSort.compare(a.fileName, b.fileName) }
         }
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repository = LibraryRepository(application)
+    private val repository = (application as NovelAiV5Application).libraryRepository
+    private val importMutex = Mutex()
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     init {
         viewModelScope.launch {
-            val (snapshot, settings) = repository.loadInitialData()
-            _uiState.update {
-                it.copy(
-                    isLoading = false,
-                    packs = snapshot.packs,
-                    documents = snapshot.documents,
-                    settings = settings,
-                )
+            try {
+                val (snapshot, settings) = repository.loadInitialData()
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        packs = snapshot.packs,
+                        documents = snapshot.documents,
+                        settings = settings,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.e("MokiNaiv", "Failed to read the library", error)
+                _uiState.update {
+                    it.copy(isLoading = false, statusMessage = MokiMessage("无法读取已保存的图包索引", MessageTone.ERROR))
+                }
             }
         }
     }
@@ -84,6 +102,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun getSlides(
         onlyDocumentId: String? = null,
         shuffle: Boolean = false,
+        ignoreSearch: Boolean = false,
     ): List<SlideItem> {
         val state = _uiState.value
         val list = repository.buildSlides(
@@ -92,7 +111,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             filterPackId = if (onlyDocumentId == null) state.selectedPackId else null,
             onlyDocumentId = onlyDocumentId,
             onlyFavorites = if (onlyDocumentId == null) state.onlyFavorites else false,
-            searchQuery = if (onlyDocumentId == null) state.searchQuery else "",
+            searchQuery = if (onlyDocumentId == null && !ignoreSearch) state.searchQuery else "",
         )
         return if (shuffle) list.shuffled() else list
     }
@@ -106,6 +125,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectPack(packId: String?) {
         _uiState.update { it.copy(selectedPackId = packId) }
+    }
+
+    fun exportName(selection: LibrarySelection): String {
+        val state = _uiState.value
+        val category = state.copy(searchQuery = "")
+        val firstId = selection.ids.firstOrNull()
+        val (ids, firstTitle) = if (selection.imagesOnly) {
+            val slides = getSlides(ignoreSearch = true)
+            val first = slides.firstOrNull { it.id == firstId }
+            val title = first?.image?.caption?.ifBlank { first.documentTitle } ?: "图片"
+            slides.mapTo(mutableSetOf()) { it.id } to title
+        } else {
+            category.visibleDocuments.mapTo(mutableSetOf()) { it.id } to
+                (state.documents.firstOrNull { it.id == firstId }?.displayTitle ?: "提示词")
+        }
+        return exportArchiveName(selection, ids, category.categoryName, firstTitle)
+    }
+
+    fun exportSelection(selection: LibrarySelection, destination: Uri) {
+        manageSelection("导出失败，请检查保存位置和剩余空间") {
+            val result = repository.exportSelection(selection, destination)
+            val skipped = if (result.skipped > 0) "，跳过 ${result.skipped} 个不可用文件" else ""
+            showMessage("已导出 ${result.exported} 个文件$skipped")
+        }
+    }
+
+    fun deleteSelection(selection: LibrarySelection, onDeleted: () -> Unit = {}) {
+        manageSelection("删除失败，请重试") {
+            val (snapshot, count) = repository.deleteSelection(selection)
+            _uiState.update { state ->
+                state.copy(
+                    packs = snapshot.packs,
+                    documents = snapshot.documents,
+                    selectedPackId = state.selectedPackId?.takeIf { id -> snapshot.packs.any { it.id == id } },
+                    statusMessage = MokiMessage(if (count > 0) "已删除 $count 个文件" else "所选文件已移除"),
+                )
+            }
+            onDeleted()
+        }
+    }
+
+    private fun manageSelection(errorMessage: String, action: suspend () -> Unit) {
+        if (_uiState.value.isManagingSelection) return
+        _uiState.update { it.copy(isManagingSelection = true) }
+        viewModelScope.launch {
+            try {
+                action()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.e("MokiNaiv", errorMessage, error)
+                showMessage(errorMessage, MessageTone.ERROR)
+            } finally {
+                _uiState.update { it.copy(isManagingSelection = false) }
+            }
+        }
     }
 
     fun toggleOnlyFavorites() {
@@ -126,37 +201,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importFiles(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isImporting = true, importStatusText = "准备导入 ${uris.size} 个项目…") }
-            val (snapshot, result) = repository.importUris(uris) { msg ->
-                _uiState.update { it.copy(importStatusText = msg) }
-            }
-            applySnapshot(
-                snapshot = snapshot,
-                message = buildImportSummary(
-                    packs = result.packs.size,
-                    docs = result.documents,
-                    skipped = result.skippedFiles,
-                ),
-            )
+        launchImport("准备导入 ${uris.size} 个项目…") { onProgress ->
+            repository.importUris(uris, onProgress)
         }
     }
 
     fun importFolder(treeUri: Uri?) {
         if (treeUri == null) return
+        launchImport("正在读取文件夹…") { onProgress ->
+            repository.importFolderTree(treeUri, onProgress)
+        }
+    }
+
+    fun createDocument(draft: NewDocumentDraft, images: List<Uri>) {
+        if (_uiState.value.isCreatingDocument) return
+        _uiState.update { it.copy(isCreatingDocument = true, creationError = null, createdDocumentId = null) }
         viewModelScope.launch {
-            _uiState.update { it.copy(isImporting = true, importStatusText = "正在读取文件夹…") }
-            val (snapshot, result) = repository.importFolderTree(treeUri) { msg ->
-                _uiState.update { it.copy(importStatusText = msg) }
+            try {
+                val (snapshot, result) = repository.createDocument(draft, images)
+                val document = result.documents.first()
+                _uiState.update {
+                    it.copy(
+                        packs = snapshot.packs,
+                        documents = snapshot.documents,
+                        selectedPackId = document.packId,
+                        searchQuery = "",
+                        onlyFavorites = false,
+                        viewMode = LibraryViewMode.PACK_CARDS,
+                        createdDocumentId = document.id,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: IllegalArgumentException) {
+                _uiState.update { it.copy(creationError = error.message ?: "请检查文档内容") }
+            } catch (error: Exception) {
+                Log.e("MokiNaiv", "Failed to save a new document", error)
+                _uiState.update { it.copy(creationError = "无法保存文档，请检查剩余存储空间后重试") }
+            } finally {
+                _uiState.update { it.copy(isCreatingDocument = false) }
             }
-            applySnapshot(
-                snapshot = snapshot,
-                message = buildImportSummary(
-                    packs = result.packs.size,
-                    docs = result.documents,
-                    skipped = result.skippedFiles,
-                ),
-            )
+        }
+    }
+
+    fun clearCreationResult() {
+        _uiState.update { it.copy(creationError = null, createdDocumentId = null) }
+    }
+
+    private fun launchImport(
+        initialStatus: String,
+        import: suspend ((String) -> Unit) -> Pair<LibrarySnapshot, ImportBatchResult>,
+    ) {
+        viewModelScope.launch {
+            importMutex.withLock {
+                _uiState.update { it.copy(isImporting = true, importStatusText = initialStatus) }
+                try {
+                    val (snapshot, result) = import { msg -> _uiState.update { it.copy(importStatusText = msg) } }
+                    applyImport(snapshot, result)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.e("MokiNaiv", "Failed to import into the library", error)
+                    showMessage("图包导入失败，请检查文件访问权限和剩余存储空间", MessageTone.ERROR)
+                } finally {
+                    _uiState.update { it.copy(isImporting = false, importStatusText = "") }
+                }
+            }
         }
     }
 
@@ -174,7 +284,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     packs = snapshot.packs,
                     documents = snapshot.documents,
-                    statusMessage = "备注已保存",
+                    statusMessage = MokiMessage("备注已保存"),
                 )
             }
         }
@@ -187,7 +297,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     packs = snapshot.packs,
                     documents = snapshot.documents,
-                    statusMessage = "图片分级已更新为 ${rating.code}",
+                    statusMessage = MokiMessage("图片分级已更新为 ${rating.code}"),
                 )
             }
         }
@@ -201,7 +311,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     packs = snapshot.packs,
                     documents = snapshot.documents,
                     selectedPackId = if (state.selectedPackId == packId) null else state.selectedPackId,
-                    statusMessage = "已移除图包",
+                    statusMessage = MokiMessage("已移除图包"),
                 )
             }
         }
@@ -214,32 +324,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     packs = snapshot.packs,
                     documents = snapshot.documents,
-                    statusMessage = "已恢复示例合集",
+                    statusMessage = MokiMessage("已恢复示例合集"),
                 )
             }
         }
     }
 
-    fun consumeStatusMessage() {
-        _uiState.update { it.copy(statusMessage = null) }
+    fun showCopied(label: String) {
+        showMessage("已复制$label")
     }
 
-    private fun applySnapshot(snapshot: LibrarySnapshot, message: String) {
+    private fun showMessage(text: String, tone: MessageTone = MessageTone.SUCCESS) {
+        _uiState.update { it.copy(statusMessage = MokiMessage(text, tone)) }
+    }
+
+    fun consumeStatusMessage(message: MokiMessage) {
+        _uiState.update { if (it.statusMessage === message) it.copy(statusMessage = null) else it }
+    }
+
+    private fun applyImport(snapshot: LibrarySnapshot, result: ImportBatchResult) {
+        val message = buildImportSummary(result)
+        val hasImports = result.packs.isNotEmpty()
         _uiState.update {
             it.copy(
-                isImporting = false,
-                importStatusText = "",
                 packs = snapshot.packs,
                 documents = snapshot.documents,
-                statusMessage = message,
+                selectedPackId = if (hasImports) result.packs.singleOrNull()?.id else it.selectedPackId,
+                onlyFavorites = if (hasImports) false else it.onlyFavorites,
+                searchQuery = if (hasImports) "" else it.searchQuery,
+                viewMode = if (hasImports && result.documents.all { doc -> doc.images.isEmpty() }) {
+                    LibraryViewMode.PACK_CARDS
+                } else {
+                    it.viewMode
+                },
+                statusMessage = MokiMessage(message, if (hasImports || result.duplicateArchives > 0) MessageTone.SUCCESS else MessageTone.ERROR),
             )
         }
     }
 
-    private fun buildImportSummary(packs: Int, docs: List<Naiv5Document>, skipped: Int): String {
+    private fun buildImportSummary(result: ImportBatchResult): String {
+        val docs = result.documents
         val images = docs.sumOf { it.images.size }
-        if (docs.isEmpty() && images == 0) {
-            return "未在所选内容中找到 .naiv5 提示词或图片"
+        val duplicateHint = if (result.duplicateArchives > 0) "，${result.duplicateArchives} 个 ZIP 已在图库中" else ""
+        val skipHint = if (result.skippedFiles > 0) "，跳过 ${result.skippedFiles} 个无法读取或不受支持的项目" else ""
+        if (docs.isEmpty()) {
+            val message = if (result.duplicateArchives > 0) "所选 ZIP 已在图库中" else "未找到可导入的 ZIP、提示词或图片"
+            return "$message$skipHint"
         }
         val maxRating = _uiState.value.settings.maxRatingLevel
         val filteredCount = docs.count { doc ->
@@ -250,7 +380,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             ""
         }
-        val skipText = if (skipped > 0) "（跳过 $skipped 项）" else ""
-        return "导入完成：$packs 个图包 · ${docs.size} 份提示词 · $images 张图片$ratingHint$skipText"
+        return "已保存 ${result.packs.size} 个图包 · ${docs.size} 份文档 · $images 张图片$ratingHint$duplicateHint$skipHint"
     }
 }
