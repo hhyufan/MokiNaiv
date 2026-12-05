@@ -1,0 +1,23 @@
+@title: 雨棚下的半把伞
+@rating: R-12
+@note: 两位成年女性在雨中互相试探。用递伞、憋笑和眼神表现轻微调情。
+
+[settings]
+steps = 28
+size = Portrait
+scale = 5.8
+cfg_rescale = 0.08
+sampler = Euler Ancestral
+uc_preset = Light V5
+
+[base]
+Two adult women pause under a narrow tram-stop canopy at blue hour. A clear umbrella tilts into the rain and catches apricot reflections, while an approaching tram dissolves into soft bokeh behind them, 1.2::quiet eye contact::, candid anime film still, medium two-shot.
+
+[character 1 | position: left]
+A 24-year-old adult woman in a mint trench coat lifts the clear umbrella toward her companion. She holds back a smile as she leans just enough to make room, source#offer_umbrella.
+
+[character 2 | position: right]
+A 25-year-old adult woman with a short black bob and a plum scarf lightly touches the umbrella handle, glancing sideways with an amused half smile, target#offer_umbrella.
+
+[uc]
+blurred faces, merged hands, identical outfits, harsh neon clipping

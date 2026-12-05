@@ -1,0 +1,5 @@
+@title: 唱片店里的秘密歌单
+@rating: R-12
+@note: 成年女性把耳机递给镜头外的人。表情带一点得意，像在等对方猜出歌名。
+
+novelaiv5 draw --steps 28 --size Portrait --scale 5.7 --cfg-rescale 0.08 A 24-year-old adult woman with peach-tinted makeup and dark curls peers over the edge of a vinyl sleeve, trying to hide a playful grin. She wears a cropped ivory cardigan over a rose-colored midi dress and holds out one side of a pair of wired headphones toward the viewer. Late-afternoon light slips between the record bins and catches 1.2::her amused sideways glance::, candid point of view, warm peach-and-brown palette, shallow depth of field -n "heavy makeup, harsh flash, distorted headphones, malformed hands"

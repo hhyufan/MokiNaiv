@@ -1,0 +1,24 @@
+@title: 午夜舞池的最后一曲
+@rating: R-15
+@note: 成年舞伴贴近到将吻未吻。用舞步、手的位置和暖色侧光制造张力。
+
+[settings]
+steps = 28
+size = Portrait
+scale = 5.9
+cfg_rescale = 0.10
+sampler = Euler Ancestral
+quality = None
+uc_preset = Light V5
+
+[base]
+Two adult women slow-dance in an almost empty jazz bar, their faces hovering just short of a kiss as the band finishes its final song. Amber stage light traces their profiles and the polished floor picks up a soft burgundy reflection, 1.25::a held breath between them::, eye-level medium two-shot, restrained film grain.
+
+[character 1 | position: left]
+A 25-year-old adult woman with a dark pixie cut wears a fitted champagne satin evening dress with an open back. She rests her hand on her partner's waist and meets her gaze with a confident smile, mutual#slow_dance.
+
+[character 2 | position: right]
+A 26-year-old adult woman with auburn hair pinned up wears a tailored black suit over a silk top. She cups her partner's shoulder and leans in with a soft, expectant expression, mutual#slow_dance.
+
+[uc]
+nudity, underwear exposure, fused hands, forced posing, oversaturated stage light
