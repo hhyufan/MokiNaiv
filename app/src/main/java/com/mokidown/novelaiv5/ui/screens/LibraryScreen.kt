@@ -151,7 +151,7 @@ fun LibraryScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Image(
-                                painter = painterResource(R.drawable.gallery_brand),
+                                painter = painterResource(R.drawable.novelai_mark),
                                 contentDescription = null,
                                 modifier = Modifier.size(34.dp),
                             )
