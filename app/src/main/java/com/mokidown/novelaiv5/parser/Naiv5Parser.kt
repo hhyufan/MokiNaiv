@@ -157,6 +157,114 @@ object Naiv5Parser {
         }
     }
 
+    fun withUpdatedDocumentRating(
+        rawContent: String,
+        rating: FileRating,
+        images: List<Naiv5Image>,
+    ): Pair<String, List<Naiv5Image>> {
+        if (rawContent.isBlank()) return rawContent to images
+        val lineSeparator = if (rawContent.contains("\r\n")) "\r\n" else "\n"
+        val hasBom = rawContent.startsWith("\uFEFF")
+        val content = rawContent.removePrefix("\uFEFF")
+        val lines = content.split(Regex("""\r?\n""")).toMutableList()
+
+        var ratingIndex = -1
+        var titleIndex = -1
+        for (i in lines.indices) {
+            val trimmed = lines[i].trim()
+            if (ratingDirective.matches(trimmed)) {
+                ratingIndex = i
+                break
+            }
+            if (titleDirective.matches(trimmed) && titleIndex < 0) {
+                titleIndex = i
+            }
+            if (drawStart.containsMatchIn(trimmed) || trimmed.startsWith("![") || trimmed.startsWith(">>")) {
+                break
+            }
+        }
+
+        val directiveLine = "@rating: ${rating.displayText}"
+        var updatedImages = images
+        if (ratingIndex >= 0) {
+            lines[ratingIndex] = directiveLine
+        } else {
+            val insertAt = if (titleIndex >= 0) titleIndex + 1 else 0
+            lines.add(insertAt, directiveLine)
+            updatedImages = images.map { img ->
+                if (img.lineIndex >= insertAt) img.copy(lineIndex = img.lineIndex + 1) else img
+            }
+        }
+
+        val joined = lines.joinToString(lineSeparator)
+        return (if (hasBom) "\uFEFF$joined" else joined) to updatedImages
+    }
+
+    fun withUpdatedImageRating(
+        rawContent: String,
+        lineIndex: Int,
+        rating: RatingLevel,
+    ): String {
+        if (rawContent.isBlank() || lineIndex < 0) return rawContent
+        val lineSeparator = if (rawContent.contains("\r\n")) "\r\n" else "\n"
+        val hasBom = rawContent.startsWith("\uFEFF")
+        val content = rawContent.removePrefix("\uFEFF")
+        val lines = content.split(Regex("""\r?\n""")).toMutableList()
+        if (lineIndex !in lines.indices) return rawContent
+
+        val updatedLine = rewriteImageLineRating(lines[lineIndex], rating)
+        if (updatedLine == lines[lineIndex]) return rawContent
+        lines[lineIndex] = updatedLine
+        val joined = lines.joinToString(lineSeparator)
+        return if (hasBom) "\uFEFF$joined" else joined
+    }
+
+    private fun rewriteImageLineRating(rawLine: String, rating: RatingLevel): String {
+        val trimmed = rawLine.trim()
+        if (trimmed.startsWith("![") && trimmed.endsWith(")")) {
+            val lead = rawLine.indexOf("![")
+            val sep = rawLine.indexOf("](", lead + 2)
+            if (sep >= 0) {
+                val altRaw = rawLine.substring(lead + 2, sep)
+                val parts = altRaw.split('|').map(String::trim).filter(String::isNotEmpty).toMutableList()
+                var replaced = false
+                for (i in parts.indices) {
+                    val part = parts[i]
+                    if ((part.startsWith("rating", ignoreCase = true) && ':' in part) ||
+                        inlineRatingTokenRegex.matches(part)
+                    ) {
+                        parts[i] = "rating:${rating.code}"
+                        replaced = true
+                        break
+                    }
+                }
+                if (!replaced) {
+                    parts.add("rating:${rating.code}")
+                }
+                val newAlt = parts.joinToString(" | ")
+                return rawLine.substring(0, lead + 2) + newAlt + rawLine.substring(sep)
+            }
+        }
+        if (trimmed.startsWith(">>")) {
+            val indent = rawLine.takeWhile { it.isWhitespace() }
+            val segments = trimmed.drop(2).split('|').map(String::trim).filter(String::isNotEmpty).toMutableList()
+            var replaced = false
+            for (i in segments.indices) {
+                val colon = segments[i].indexOf(':')
+                if (colon > 0 && segments[i].substring(0, colon).trim().equals("rating", ignoreCase = true)) {
+                    segments[i] = "rating: ${rating.code}"
+                    replaced = true
+                    break
+                }
+            }
+            if (!replaced) {
+                segments.add("rating: ${rating.code}")
+            }
+            return "$indent>> ${segments.joinToString(" | ")}"
+        }
+        return rawLine
+    }
+
     fun parseDocument(
         text: String,
         fileName: String,

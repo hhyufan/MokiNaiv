@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Slideshow
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -94,6 +95,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.mokidown.novelaiv5.R
+import com.mokidown.novelaiv5.model.FileRating
 import com.mokidown.novelaiv5.model.LibrarySelection
 import com.mokidown.novelaiv5.model.Naiv5Document
 import com.mokidown.novelaiv5.model.PromptPack
@@ -102,6 +104,8 @@ import com.mokidown.novelaiv5.model.SlideItem
 import com.mokidown.novelaiv5.parser.Naiv5Parser
 import com.mokidown.novelaiv5.ui.components.DeleteFilesDialog
 import com.mokidown.novelaiv5.ui.components.DyedPromptPreviewText
+import com.mokidown.novelaiv5.ui.components.FileRatingDropdownMenu
+import com.mokidown.novelaiv5.ui.components.FileRatingPickerButton
 import com.mokidown.novelaiv5.ui.components.RatingPickerButton
 import com.mokidown.novelaiv5.ui.components.RatingPill
 import com.mokidown.novelaiv5.ui.components.SizeTagPill
@@ -121,6 +125,9 @@ fun LibraryScreen(
     onToggleFavorites: () -> Unit,
     onChangeViewMode: (LibraryViewMode) -> Unit,
     onUpdateMaxRating: (RatingLevel) -> Unit,
+    onUpdateDocumentRating: (docId: String, rating: FileRating, syncImages: Boolean) -> Unit,
+    onUpdateImageRating: (docId: String, imageId: String, rating: RatingLevel) -> Unit,
+    onBatchUpdateRating: (LibrarySelection, FileRating, Boolean, () -> Unit) -> Unit,
     onImportZipOrFiles: () -> Unit,
     onImportFolder: () -> Unit,
     onCreateDocument: () -> Unit,
@@ -171,10 +178,16 @@ fun LibraryScreen(
                     count = selected.size,
                     selectAll = selectAll,
                     enabled = canAct,
+                    imagesOnly = imagesOnly,
                     downloadEnabled = selectedDownloadIds.isNotEmpty(),
                     onCancel = { selectedIds = arrayListOf() },
                     onSelectAll = {
                         selectedIds = if (selectAll) ArrayList((selection.ids + visibleIds).distinct()) else arrayListOf()
+                    },
+                    onBatchUpdateRating = { rating, syncImages ->
+                        onBatchUpdateRating(selection, rating, syncImages) {
+                            selectedIds = arrayListOf()
+                        }
                     },
                     onExport = { onExportSelection(selection) },
                     onDownload = if (imagesOnly) {
@@ -424,6 +437,9 @@ fun LibraryScreen(
                             isSelected = slide.id in selected,
                             onClick = { if (isSelecting) toggle(slide.id) else onOpenSlideshow(idx, false, false, null) },
                             onLongClick = { toggle(slide.id) },
+                            onUpdateRating = { next ->
+                                onUpdateImageRating(slide.documentId, slide.image.id, next)
+                            },
                         )
                     }
                 }
@@ -447,6 +463,9 @@ fun LibraryScreen(
                             onOpenDocument = { if (isSelecting) toggle(doc.id) else onOpenDocument(doc.id) },
                             onLongClick = { toggle(doc.id) },
                             onPlaySlideshow = { onOpenSlideshow(0, false, true, doc.id) },
+                            onUpdateRating = { nextRating, syncImages ->
+                                onUpdateDocumentRating(doc.id, nextRating, syncImages)
+                            },
                         )
                     }
                 }
@@ -553,14 +572,18 @@ private fun SelectionTopBar(
     count: Int,
     selectAll: Boolean,
     enabled: Boolean,
+    imagesOnly: Boolean,
     downloadEnabled: Boolean,
     onCancel: () -> Unit,
     onSelectAll: () -> Unit,
+    onBatchUpdateRating: (FileRating, Boolean) -> Unit,
     onExport: () -> Unit,
     onDownload: (() -> Unit)?,
     onDelete: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    var showBatchRatingMenu by remember { mutableStateOf(false) }
+
     TopAppBar(
         title = {
             Text(
@@ -584,6 +607,58 @@ private fun SelectionTopBar(
         actions = {
             TextButton(onClick = onSelectAll, enabled = enabled) {
                 Text(if (selectAll) "全选" else "取消全选", fontWeight = FontWeight.SemiBold)
+            }
+            Box {
+                IconButton(onClick = { showBatchRatingMenu = true }, enabled = enabled) {
+                    Icon(Icons.Rounded.Tune, contentDescription = "修改分级")
+                }
+                if (imagesOnly) {
+                    DropdownMenu(
+                        expanded = showBatchRatingMenu,
+                        onDismissRequest = { showBatchRatingMenu = false },
+                        containerColor = colors.surface,
+                    ) {
+                        Text(
+                            text = "批量设置图片分级",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                        RatingLevel.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(option.colorHex)),
+                                        )
+                                        Text(option.label, color = colors.onSurface)
+                                    }
+                                },
+                                onClick = {
+                                    showBatchRatingMenu = false
+                                    onBatchUpdateRating(FileRating(option, 0), false)
+                                },
+                            )
+                        }
+                    }
+                } else {
+                    FileRatingDropdownMenu(
+                        expanded = showBatchRatingMenu,
+                        current = FileRating(),
+                        imageCount = count,
+                        defaultSyncImages = true,
+                        onDismiss = { showBatchRatingMenu = false },
+                        onSelect = { rating, syncImages ->
+                            onBatchUpdateRating(rating, syncImages)
+                        },
+                    )
+                }
             }
             if (onDownload != null) {
                 TextButton(onClick = onDownload, enabled = enabled && downloadEnabled) {
@@ -908,6 +983,7 @@ private fun DocumentGalleryCard(
     onOpenDocument: () -> Unit,
     onLongClick: () -> Unit,
     onPlaySlideshow: () -> Unit,
+    onUpdateRating: (FileRating, Boolean) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val firstAllowed = if (fileHidden) {
@@ -992,11 +1068,24 @@ private fun DocumentGalleryCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        RatingPill(
-                            level = doc.rating.level,
-                            stars = doc.rating.stars,
-                            compact = true,
-                        )
+                        if (selectionActive) {
+                            RatingPill(
+                                level = doc.rating.level,
+                                stars = doc.rating.stars,
+                                compact = true,
+                            )
+                        } else {
+                            val allImagesMatch = remember(doc.images, doc.rating.level) {
+                                doc.images.isNotEmpty() && doc.images.all { it.rating == doc.rating.level }
+                            }
+                            FileRatingPickerButton(
+                                current = doc.rating,
+                                imageCount = doc.images.size,
+                                defaultSyncImages = allImagesMatch,
+                                compact = true,
+                                onSelect = onUpdateRating,
+                            )
+                        }
                         if (sizeParam.isNotBlank()) {
                             SizeTagPill(sizeText = sizeParam)
                         }
@@ -1007,8 +1096,8 @@ private fun DocumentGalleryCard(
                     } else if (doc.images.isNotEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = Color(0xCC0D1524),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                            color = colors.surface.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f)),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1018,12 +1107,12 @@ private fun DocumentGalleryCard(
                                 Icon(
                                     imageVector = Icons.Rounded.PhotoLibrary,
                                     contentDescription = null,
-                                    tint = Color(0xFFD8E9FF),
+                                    tint = colors.primary,
                                     modifier = Modifier.size(11.dp),
                                 )
                                 Text(
                                     text = "${doc.images.size}",
-                                    color = Color.White,
+                                    color = colors.onSurface,
                                     fontSize = 10.5.sp,
                                     fontFamily = PromptMonoFont,
                                     fontWeight = FontWeight.SemiBold,
@@ -1100,6 +1189,7 @@ private fun SlideGridTile(
     isSelected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onUpdateRating: (RatingLevel) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val model = resolveCoilModel(slide.image.localPath, slide.image.sourceRef)
@@ -1161,7 +1251,15 @@ private fun SlideGridTile(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    RatingPill(level = slide.image.rating, compact = true)
+                    if (selectionActive) {
+                        RatingPill(level = slide.image.rating, compact = true)
+                    } else {
+                        RatingPickerButton(
+                            current = slide.image.rating,
+                            compact = true,
+                            onSelect = onUpdateRating,
+                        )
+                    }
                     if (sizeParam.isNotBlank()) {
                         SizeTagPill(sizeText = sizeParam)
                     }
@@ -1199,8 +1297,8 @@ private fun FileSelectionMark(checked: Boolean) {
     Surface(
         modifier = Modifier.size(24.dp),
         shape = CircleShape,
-        color = if (checked) colors.primary else Color(0xB30D1524),
-        border = BorderStroke(1.dp, if (checked) colors.primary else Color.White.copy(alpha = 0.85f)),
+        color = if (checked) colors.primary else colors.surface.copy(alpha = 0.90f),
+        border = BorderStroke(1.5.dp, if (checked) colors.primary else colors.outline),
     ) {
         if (checked) {
             Box(contentAlignment = Alignment.Center) {

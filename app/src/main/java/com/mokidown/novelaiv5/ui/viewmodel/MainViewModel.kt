@@ -9,6 +9,7 @@ import com.mokidown.novelaiv5.NovelAiV5Application
 import com.mokidown.novelaiv5.data.ImportBatchResult
 import com.mokidown.novelaiv5.data.LibrarySnapshot
 import com.mokidown.novelaiv5.model.AppSettings
+import com.mokidown.novelaiv5.model.FileRating
 import com.mokidown.novelaiv5.model.LibrarySearch
 import com.mokidown.novelaiv5.model.LibrarySelection
 import com.mokidown.novelaiv5.model.Naiv5Document
@@ -316,6 +317,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     statusMessage = MokiMessage("图片分级已更新为 ${rating.code}"),
                 )
             }
+        }
+    }
+
+    fun updateDocumentRating(documentId: String, rating: FileRating, syncImages: Boolean = false) {
+        viewModelScope.launch {
+            val snapshot = repository.updateDocumentRating(documentId, rating, syncImages)
+            val updatedDoc = snapshot.documents.firstOrNull { it.id == documentId }
+            val syncedHint = if (syncImages && (updatedDoc?.images?.isNotEmpty() == true)) "（含图片）" else ""
+            _uiState.update {
+                it.copy(
+                    packs = snapshot.packs,
+                    documents = snapshot.documents,
+                    statusMessage = MokiMessage("文件分级已更新为 ${rating.displayText}$syncedHint"),
+                )
+            }
+        }
+    }
+
+    fun batchUpdateRatings(
+        selection: LibrarySelection,
+        rating: FileRating,
+        syncImages: Boolean = true,
+        onDone: () -> Unit = {},
+    ) {
+        if (selection.ids.isEmpty()) return
+        manageSelection("批量更新分级失败，请重试") {
+            val snapshot = if (selection.imagesOnly) {
+                repository.batchUpdateImageRatings(selection.keys, rating.level)
+            } else {
+                repository.batchUpdateDocumentRatings(selection.keys, rating, syncImages)
+            }
+            val label = if (selection.imagesOnly) rating.level.code else rating.displayText
+            val unit = if (selection.imagesOnly) "张图片" else "个文件"
+            _uiState.update {
+                it.copy(
+                    packs = snapshot.packs,
+                    documents = snapshot.documents,
+                    statusMessage = MokiMessage("已将 ${selection.ids.size} $unit 分级设为 $label"),
+                )
+            }
+            onDone()
         }
     }
 

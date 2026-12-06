@@ -157,6 +157,9 @@ private fun NovelAiV5App(viewModel: MainViewModel) {
                 onUpdateMaxRating = { rating ->
                     viewModel.updateSettings { it.copy(maxRatingLevel = rating) }
                 },
+                onUpdateDocumentRating = viewModel::updateDocumentRating,
+                onUpdateImageRating = viewModel::updateImageRating,
+                onBatchUpdateRating = viewModel::batchUpdateRatings,
                 onImportZipOrFiles = { multiFileLauncher.launch(arrayOf("*/*")) },
                 onImportFolder = { folderTreeLauncher.launch(null) },
                 onCreateDocument = {
@@ -261,6 +264,9 @@ private fun NovelAiV5App(viewModel: MainViewModel) {
                     viewModel.deleteSelection(LibrarySelection(listOf(docId))) {
                         if (navController.currentBackStackEntry?.id == backStackEntry.id) navController.popBackStack()
                     }
+                },
+                onUpdateDocumentRating = { rating, syncImages ->
+                    viewModel.updateDocumentRating(docId, rating, syncImages)
                 },
                 onUpdateImageRating = { imgId, rating ->
                     viewModel.updateImageRating(docId, imgId, rating)

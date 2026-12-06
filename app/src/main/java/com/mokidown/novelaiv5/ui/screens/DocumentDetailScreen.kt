@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.mokidown.novelaiv5.model.AppSettings
+import com.mokidown.novelaiv5.model.FileRating
 import com.mokidown.novelaiv5.model.Naiv5Document
 import com.mokidown.novelaiv5.model.RatingLevel
 import com.mokidown.novelaiv5.parser.Naiv5Parser
@@ -78,6 +79,7 @@ import com.mokidown.novelaiv5.parser.PromptTokenizer
 import com.mokidown.novelaiv5.ui.components.CopyablePromptBlock
 import com.mokidown.novelaiv5.ui.components.DeleteFilesDialog
 import com.mokidown.novelaiv5.ui.components.DyeLegendRow
+import com.mokidown.novelaiv5.ui.components.FileRatingPickerButton
 import com.mokidown.novelaiv5.ui.components.RatingPickerButton
 import com.mokidown.novelaiv5.ui.components.resolveCoilModel
 import com.mokidown.novelaiv5.ui.theme.PromptMonoFont
@@ -94,6 +96,7 @@ fun DocumentDetailScreen(
     onCopied: (String) -> Unit,
     isDeleting: Boolean,
     onDeleteDocument: () -> Unit,
+    onUpdateDocumentRating: (FileRating, Boolean) -> Unit,
     onUpdateImageRating: (String, RatingLevel) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -118,6 +121,9 @@ fun DocumentDetailScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     var noteDraft by remember(document.note) { mutableStateOf(document.note) }
 
+    val allImagesMatchFileRating = remember(document.images, document.rating.level) {
+        document.images.isNotEmpty() && document.images.all { it.rating == document.rating.level }
+    }
     val visibility = Naiv5Parser.resolveFileRatingVisibility(document.rating, settings.maxRatingLevel)
     val usedKinds = remember(document.prompts) {
         val allText = document.prompts.joinToString("\n") { p ->
@@ -153,6 +159,13 @@ fun DocumentDetailScreen(
                     )
                 },
                 actions = {
+                    FileRatingPickerButton(
+                        current = document.rating,
+                        imageCount = document.images.size,
+                        defaultSyncImages = allImagesMatchFileRating,
+                        compact = true,
+                        onSelect = onUpdateDocumentRating,
+                    )
                     if (!visibility.hidden && document.rawContent.isNotBlank()) {
                         IconButton(onClick = { showRawSource = true }) {
                             Icon(
@@ -219,7 +232,7 @@ fun DocumentDetailScreen(
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text("文档内容已屏蔽", style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
                         Text(
@@ -227,6 +240,23 @@ fun DocumentDetailScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                         )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "修改文件分级:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant,
+                            )
+                            FileRatingPickerButton(
+                                current = document.rating,
+                                imageCount = document.images.size,
+                                defaultSyncImages = allImagesMatchFileRating,
+                                compact = false,
+                                onSelect = onUpdateDocumentRating,
+                            )
+                        }
                     }
                 }
                 return@Column

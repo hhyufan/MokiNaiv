@@ -151,4 +151,45 @@ class Naiv5ParserTest {
         val roundTrip = json.decodeFromString<AppSettings>(json.encodeToString(dark))
         assertEquals(ThemeMode.DARK, roundTrip.themeMode)
     }
+
+    @Test
+    fun updatesDocumentAndImageRatingsInSource() {
+        val rawWithoutRating = """
+            @title: 夜景
+            novelaiv5 draw night sky
+            ![封面](assets/cover.png)
+            >> image: assets/alt.png | caption: 备用
+        """.trimIndent()
+
+        val parsed = Naiv5Parser.parseDocument(rawWithoutRating, "night.naiv5")
+        assertEquals(2, parsed.images.size)
+        val initialLine0 = parsed.images[0].lineIndex
+
+        val (afterDoc, shiftedImages) = Naiv5Parser.withUpdatedDocumentRating(
+            rawContent = parsed.rawContent,
+            rating = FileRating(RatingLevel.R_15, stars = 2),
+            images = parsed.images,
+        )
+        assertTrue(afterDoc.contains("@rating: R-15**"))
+        assertEquals(initialLine0 + 1, shiftedImages[0].lineIndex)
+
+        val afterImg0 = Naiv5Parser.withUpdatedImageRating(afterDoc, shiftedImages[0].lineIndex, RatingLevel.R_18)
+        val afterImg1 = Naiv5Parser.withUpdatedImageRating(afterImg0, shiftedImages[1].lineIndex, RatingLevel.R_12)
+        val reparsed = Naiv5Parser.parseDocument(afterImg1, "night.naiv5")
+        assertEquals(RatingLevel.R_15, reparsed.rating.level)
+        assertEquals(2, reparsed.rating.stars)
+        assertEquals(RatingLevel.R_18, reparsed.images[0].rating)
+        assertEquals(RatingLevel.R_12, reparsed.images[1].rating)
+
+        val (updatedExisting, _) = Naiv5Parser.withUpdatedDocumentRating(
+            rawContent = reparsed.rawContent,
+            rating = FileRating(RatingLevel.G, stars = 0),
+            images = reparsed.images,
+        )
+        val reparsedAgain = Naiv5Parser.parseDocument(updatedExisting, "night.naiv5")
+        assertEquals(RatingLevel.G, reparsedAgain.rating.level)
+        assertEquals(0, reparsedAgain.rating.stars)
+        assertEquals(RatingLevel.R_18, reparsedAgain.images[0].rating)
+        assertEquals(RatingLevel.R_12, reparsedAgain.images[1].rating)
+    }
 }

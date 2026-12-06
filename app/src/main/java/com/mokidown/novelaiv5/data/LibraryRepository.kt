@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.AtomicFile
 import com.mokidown.novelaiv5.model.AppSettings
+import com.mokidown.novelaiv5.model.FileRating
 import com.mokidown.novelaiv5.model.LibrarySearch
 import com.mokidown.novelaiv5.model.LibrarySelection
 import com.mokidown.novelaiv5.model.Naiv5Document
@@ -208,17 +209,148 @@ class LibraryRepository(context: Context) {
             val current = readLibraryLocked()
             val next = current.copy(
                 documents = current.documents.map { doc ->
-                    if (doc.id != documentId) doc
-                    else doc.copy(
-                        images = doc.images.map { img ->
-                            if (img.id == imageId) img.copy(rating = rating) else img
-                        },
-                    )
+                    if (doc.id != documentId) {
+                        doc
+                    } else {
+                        val updatedDoc = applyImageRating(doc, setOf(imageId), rating)
+                        persistDocumentSourceIfWritable(updatedDoc)
+                        updatedDoc
+                    }
                 },
             )
             writeLibraryLocked(next)
             next
         }
+    }
+
+    suspend fun updateDocumentRating(
+        documentId: String,
+        rating: FileRating,
+        syncImages: Boolean = false,
+    ): LibrarySnapshot = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = readLibraryLocked()
+            val next = current.copy(
+                documents = current.documents.map { doc ->
+                    if (doc.id != documentId) {
+                        doc
+                    } else {
+                        val updatedDoc = applyDocumentRating(doc, rating, syncImages)
+                        persistDocumentSourceIfWritable(updatedDoc)
+                        updatedDoc
+                    }
+                },
+            )
+            writeLibraryLocked(next)
+            next
+        }
+    }
+
+    suspend fun batchUpdateDocumentRatings(
+        documentIds: Set<String>,
+        rating: FileRating,
+        syncImages: Boolean = true,
+    ): LibrarySnapshot = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = readLibraryLocked()
+            val next = current.copy(
+                documents = current.documents.map { doc ->
+                    if (doc.id !in documentIds) {
+                        doc
+                    } else {
+                        val updatedDoc = applyDocumentRating(doc, rating, syncImages)
+                        persistDocumentSourceIfWritable(updatedDoc)
+                        updatedDoc
+                    }
+                },
+            )
+            writeLibraryLocked(next)
+            next
+        }
+    }
+
+    suspend fun batchUpdateImageRatings(
+        imageSelectionIds: Set<String>,
+        rating: RatingLevel,
+    ): LibrarySnapshot = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = readLibraryLocked()
+            val next = current.copy(
+                documents = current.documents.map { doc ->
+                    val matchingImageIds = doc.images
+                        .filter { imageSelectionId(doc.id, it.id) in imageSelectionIds }
+                        .mapTo(mutableSetOf()) { it.id }
+                    if (matchingImageIds.isEmpty()) {
+                        doc
+                    } else {
+                        val updatedDoc = applyImageRating(doc, matchingImageIds, rating)
+                        persistDocumentSourceIfWritable(updatedDoc)
+                        updatedDoc
+                    }
+                },
+            )
+            writeLibraryLocked(next)
+            next
+        }
+    }
+
+    private fun applyImageRating(
+        doc: Naiv5Document,
+        targetImageIds: Set<String>,
+        rating: RatingLevel,
+    ): Naiv5Document {
+        var nextContent = doc.rawContent
+        val nextImages = doc.images.map { img ->
+            if (img.id !in targetImageIds) {
+                img
+            } else {
+                if (nextContent.isNotBlank() && img.lineIndex >= 0) {
+                    nextContent = Naiv5Parser.withUpdatedImageRating(nextContent, img.lineIndex, rating)
+                }
+                img.copy(rating = rating)
+            }
+        }
+        return doc.copy(images = nextImages, rawContent = nextContent)
+    }
+
+    private fun applyDocumentRating(
+        doc: Naiv5Document,
+        rating: FileRating,
+        syncImages: Boolean,
+    ): Naiv5Document {
+        val baseImages = if (syncImages) {
+            doc.images.map { it.copy(rating = rating.level) }
+        } else {
+            doc.images
+        }
+        val (contentAfterDocRating, shiftedImages) = Naiv5Parser.withUpdatedDocumentRating(
+            rawContent = doc.rawContent,
+            rating = rating,
+            images = baseImages,
+        )
+        var nextContent = contentAfterDocRating
+        if (syncImages && nextContent.isNotBlank()) {
+            for (img in shiftedImages) {
+                if (img.lineIndex >= 0) {
+                    nextContent = Naiv5Parser.withUpdatedImageRating(nextContent, img.lineIndex, rating.level)
+                }
+            }
+        }
+        return doc.copy(
+            rating = rating,
+            images = shiftedImages,
+            rawContent = nextContent,
+        )
+    }
+
+    private fun persistDocumentSourceIfWritable(doc: Naiv5Document) {
+        if (doc.rawContent.isBlank()) return
+        if (doc.id.startsWith("png-") || doc.id.startsWith("gallery-")) return
+        val rel = doc.relativePath.takeIf { it.isNotBlank() } ?: return
+        val ext = rel.substringAfterLast('.', "").lowercase()
+        if (ext !in setOf("naiv5", "txt", "md")) return
+        val file = ownedFile(File(File(packsDir, doc.packId), rel).path) ?: return
+        runCatching { file.writeText(doc.rawContent) }
     }
 
     suspend fun deletePack(packId: String): LibrarySnapshot = withContext(Dispatchers.IO) {
