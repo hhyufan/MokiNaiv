@@ -78,11 +78,11 @@ fun MokiToast(message: MokiMessage?, onDismiss: (MokiMessage) -> Unit) {
         ) {
             Surface(
                 modifier = Modifier.widthIn(max = 380.dp),
-                shape = RoundedCornerShape(20.dp),
-                color = colors.surfaceContainerHigh,
+                shape = RoundedCornerShape(14.dp),
+                color = colors.surface,
                 contentColor = colors.onSurface,
-                border = BorderStroke(1.dp, accent.copy(alpha = 0.24f)),
-                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                shadowElevation = 6.dp,
             ) {
                 Row(
                     modifier = Modifier.padding(start = 12.dp, end = 2.dp),
@@ -90,10 +90,12 @@ fun MokiToast(message: MokiMessage?, onDismiss: (MokiMessage) -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Box(
-                        modifier = Modifier.size(28.dp).background(accent.copy(alpha = 0.14f), CircleShape),
+                        modifier = Modifier
+                            .size(26.dp)
+                            .background(accent.copy(alpha = 0.14f), RoundedCornerShape(8.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp))
+                        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
                     }
                     Text(
                         text = message.text,
@@ -102,7 +104,12 @@ fun MokiToast(message: MokiMessage?, onDismiss: (MokiMessage) -> Unit) {
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     IconButton(onClick = { onDismiss(message) }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "关闭提示", modifier = Modifier.size(16.dp))
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "关闭提示",
+                            tint = colors.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 }
             }

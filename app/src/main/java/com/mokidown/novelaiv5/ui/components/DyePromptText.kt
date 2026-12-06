@@ -44,7 +44,7 @@ fun DyedPromptPreviewText(
     DyedPromptText(
         text = text,
         color = color,
-        style = TextStyle(fontFamily = PromptMonoFont, fontSize = 13.sp, lineHeight = 19.sp),
+        style = TextStyle(fontFamily = PromptMonoFont, fontSize = 12.sp, lineHeight = 17.5.sp),
         modifier = modifier,
         maxLines = maxLines,
     )

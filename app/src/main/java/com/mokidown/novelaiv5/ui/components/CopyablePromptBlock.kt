@@ -1,6 +1,8 @@
 package com.mokidown.novelaiv5.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -52,6 +53,7 @@ fun CopyablePromptBlock(
 ) {
     val clipboard = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
+    val colors = MaterialTheme.colorScheme
     var copied by remember(text) { mutableStateOf(false) }
 
     LaunchedEffect(copied) {
@@ -62,13 +64,14 @@ fun CopyablePromptBlock(
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 2.dp,
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        tonalElevation = 0.dp,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -78,11 +81,11 @@ fun CopyablePromptBlock(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(width = 4.dp, height = 14.dp)
+                            .size(width = 3.5.dp, height = 14.dp)
                             .clip(RoundedCornerShape(2.dp))
                             .background(accentColor),
                     )
@@ -90,37 +93,63 @@ fun CopyablePromptBlock(
                         text = title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface,
                     )
                 }
 
-                FilledTonalButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(text))
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        copied = true
-                        onCopied?.invoke(title)
-                    },
-                    shape = RoundedCornerShape(999.dp),
+                val btnAccent = if (copied) Color(0xFF10B981) else colors.primary
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (copied) btnAccent.copy(alpha = 0.12f) else colors.primaryContainer,
+                    border = BorderStroke(
+                        1.dp,
+                        if (copied) btnAccent.copy(alpha = 0.4f) else colors.primary.copy(alpha = 0.25f),
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            clipboard.setText(AnnotatedString(text))
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            copied = true
+                            onCopied?.invoke(title)
+                        },
                 ) {
-                    PromptCopyIcon(
-                        copied = copied,
-                        contentDescription = "复制$title",
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (copied) "已复制" else "复制",
-                        fontSize = 12.sp,
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PromptCopyIcon(
+                            copied = copied,
+                            contentDescription = "复制$title",
+                            tint = if (copied) btnAccent else colors.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (copied) "已复制" else "复制",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (copied) btnAccent else colors.primary,
+                        )
+                    }
                 }
             }
 
-            SelectionContainer {
-                DyedPromptText(
-                    text = text,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = TextStyle(fontFamily = PromptMonoFont, fontSize = 13.sp, lineHeight = 20.sp),
-                )
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = colors.surfaceContainerLow,
+                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Box(modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp)) {
+                    SelectionContainer {
+                        DyedPromptText(
+                            text = text,
+                            color = colors.onSurface,
+                            style = TextStyle(fontFamily = PromptMonoFont, fontSize = 12.5.sp, lineHeight = 19.sp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -131,10 +160,11 @@ internal fun PromptCopyIcon(
     copied: Boolean,
     contentDescription: String?,
     modifier: Modifier = Modifier,
+    tint: Color = Color.Unspecified,
 ) {
     if (copied) {
-        Icon(Icons.Rounded.Check, contentDescription, modifier)
+        Icon(Icons.Rounded.Check, contentDescription, modifier, tint = tint)
     } else {
-        Icon(painterResource(R.drawable.mokidown_copy), contentDescription, modifier)
+        Icon(painterResource(R.drawable.mokidown_copy), contentDescription, modifier, tint = tint)
     }
 }

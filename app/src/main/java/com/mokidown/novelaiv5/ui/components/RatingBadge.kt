@@ -10,8 +10,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mokidown.novelaiv5.model.RatingLevel
+import com.mokidown.novelaiv5.ui.theme.PromptMonoFont
 
 @Composable
 fun RatingPill(
@@ -41,26 +45,32 @@ fun RatingPill(
         append(if (compact) level.mark else level.code)
         if (stars > 0) append("*".repeat(stars.coerceAtMost(2)))
     }
+    val shape = RoundedCornerShape(8.dp)
+    val bgColor = if (compact) Color(0xCC0D1524) else accent.copy(alpha = 0.12f)
+    val borderColor = if (compact) accent.copy(alpha = 0.55f) else accent.copy(alpha = 0.38f)
+    val textColor = if (compact) Color(0xFFF8FAFC) else accent
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(accent.copy(alpha = 0.16f))
-            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+            .clip(shape)
+            .background(bgColor)
+            .border(1.dp, borderColor, shape)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = if (compact) 7.dp else 10.dp, vertical = if (compact) 2.dp else 4.dp),
+            .padding(horizontal = if (compact) 6.dp else 10.dp, vertical = if (compact) 2.5.dp else 4.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(6.dp)
+                .size(5.5.dp)
                 .clip(CircleShape)
                 .background(accent),
         )
         Text(
             text = label,
-            color = accent,
-            fontSize = if (compact) 11.sp else 12.sp,
+            color = textColor,
+            fontSize = if (compact) 10.5.sp else 11.5.sp,
+            fontFamily = PromptMonoFont,
             fontWeight = FontWeight.Bold,
             style = MaterialTheme.typography.labelSmall,
         )
@@ -75,19 +85,21 @@ fun SizeTagPill(
 ) {
     val clean = sizeText.trim()
     if (clean.isEmpty()) return
-    val accent = Color(0xFF38BDF8)
+    val accent = Color(0xFF5A9FFF)
+    val shape = RoundedCornerShape(8.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(Color(0xAA0C1020))
-            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-            .padding(horizontal = if (compact) 7.dp else 10.dp, vertical = if (compact) 2.dp else 4.dp),
+            .clip(shape)
+            .background(Color(0xCC0D1524))
+            .border(1.dp, accent.copy(alpha = 0.45f), shape)
+            .padding(horizontal = if (compact) 6.dp else 10.dp, vertical = if (compact) 2.5.dp else 4.dp),
     ) {
         Text(
             text = clean,
-            color = Color(0xFFBAE6FD),
+            color = Color(0xFFD8E9FF),
             fontSize = if (compact) 10.sp else 11.sp,
+            fontFamily = PromptMonoFont,
             fontWeight = FontWeight.SemiBold,
             style = MaterialTheme.typography.labelSmall,
         )
@@ -101,6 +113,7 @@ fun RatingPickerButton(
     compact: Boolean = true,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
     Box {
         RatingPill(
             level = current,
@@ -110,8 +123,10 @@ fun RatingPickerButton(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
+            containerColor = colors.surface,
         ) {
             RatingLevel.entries.forEach { option ->
+                val isSelected = option == current
                 DropdownMenuItem(
                     text = {
                         Row(
@@ -120,13 +135,24 @@ fun RatingPickerButton(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(8.dp)
+                                    .size(7.dp)
                                     .clip(CircleShape)
                                     .background(Color(option.colorHex)),
                             )
                             Text(
                                 text = option.label,
-                                fontWeight = if (option == current) FontWeight.Bold else FontWeight.Normal,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isSelected) colors.primary else colors.onSurface,
+                            )
+                        }
+                    },
+                    trailingIcon = {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = colors.primary,
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     },

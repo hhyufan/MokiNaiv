@@ -1,6 +1,7 @@
 package com.mokidown.novelaiv5.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -50,9 +51,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,6 +61,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -104,8 +106,8 @@ import com.mokidown.novelaiv5.ui.components.RatingPickerButton
 import com.mokidown.novelaiv5.ui.components.RatingPill
 import com.mokidown.novelaiv5.ui.components.SizeTagPill
 import com.mokidown.novelaiv5.ui.components.resolveCoilModel
-import com.mokidown.novelaiv5.ui.theme.NaiCream
-import com.mokidown.novelaiv5.ui.theme.NaiIndigo
+import com.mokidown.novelaiv5.ui.theme.LocalAppDarkTheme
+import com.mokidown.novelaiv5.ui.theme.PromptMonoFont
 import com.mokidown.novelaiv5.ui.viewmodel.LibraryViewMode
 import com.mokidown.novelaiv5.ui.viewmodel.MainUiState
 
@@ -127,6 +129,7 @@ fun LibraryScreen(
     onOpenSettings: () -> Unit,
     onExportSelection: (LibrarySelection) -> Unit,
     onDeleteSelection: (LibrarySelection, () -> Unit) -> Unit,
+    onDownloadImages: (ids: List<String>, filteredCount: Int) -> Unit,
 ) {
     var showImportSheet by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<LibrarySelection?>(null) }
@@ -139,6 +142,12 @@ fun LibraryScreen(
     val visibleKeys = visibleIds.toSet()
     val selection = LibrarySelection(selectedIds.filter { it in visibleKeys }, imagesOnly)
     val selected = selection.ids.toSet()
+    val selectedDownloadIds = if (imagesOnly) {
+        val allowed = allSlides.filter { it.isAllowed }.mapTo(mutableSetOf()) { it.id }
+        selection.ids.filter { it in allowed }
+    } else {
+        emptyList()
+    }
     val isSelecting = selected.isNotEmpty()
     val selectAll = selected.size != visibleIds.size
     val canAct = !uiState.isManagingSelection && !uiState.isImporting
@@ -152,24 +161,33 @@ fun LibraryScreen(
         if (canAct) selectedIds = arrayListOf()
     }
 
+    val colors = MaterialTheme.colorScheme
+
     Scaffold(
+        containerColor = colors.background,
         topBar = {
             if (isSelecting) {
                 SelectionTopBar(
                     count = selected.size,
                     selectAll = selectAll,
                     enabled = canAct,
+                    downloadEnabled = selectedDownloadIds.isNotEmpty(),
                     onCancel = { selectedIds = arrayListOf() },
                     onSelectAll = {
                         selectedIds = if (selectAll) ArrayList((selection.ids + visibleIds).distinct()) else arrayListOf()
                     },
                     onExport = { onExportSelection(selection) },
+                    onDownload = if (imagesOnly) {
+                        { onDownloadImages(selectedDownloadIds, selected.size - selectedDownloadIds.size) }
+                    } else {
+                        null
+                    },
                     onDelete = { pendingDelete = selection },
                 )
             } else {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
+                        containerColor = colors.background,
                     ),
                     title = {
                         Row(
@@ -179,7 +197,8 @@ fun LibraryScreen(
                             Box(
                                 modifier = Modifier
                                     .size(34.dp)
-                                    .clip(CircleShape),
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(1.dp, colors.primary.copy(alpha = 0.22f), RoundedCornerShape(10.dp)),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Image(
@@ -188,16 +207,19 @@ fun LibraryScreen(
                                     modifier = Modifier.size(34.dp),
                                 )
                             }
-                            Column {
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Text(
                                     text = "MokiNaiv",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
+                                    color = colors.onBackground,
                                 )
                                 Text(
                                     text = "${docs.size} 份提示词 · ${allSlides.size} 张幻灯片",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontFamily = PromptMonoFont,
+                                    fontSize = 11.sp,
+                                    color = colors.onSurfaceVariant,
                                 )
                             }
                         }
@@ -209,7 +231,11 @@ fun LibraryScreen(
                             onSelect = onUpdateMaxRating,
                         )
                         IconButton(onClick = onOpenSettings) {
-                            Icon(Icons.Rounded.Settings, contentDescription = "设置")
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = "设置",
+                                tint = colors.onSurfaceVariant,
+                            )
                         }
                     },
                 )
@@ -219,8 +245,13 @@ fun LibraryScreen(
             if (!isSelecting && !uiState.isManagingSelection) {
                 FloatingActionButton(
                     onClick = { showImportSheet = true },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = RoundedCornerShape(14.dp),
+                    containerColor = colors.primary,
+                    contentColor = colors.onPrimary,
+                    elevation = FloatingActionButtonDefaults.elevation(
+                        defaultElevation = 3.dp,
+                        pressedElevation = 6.dp,
+                    ),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
@@ -237,7 +268,7 @@ fun LibraryScreen(
                     .padding(innerPadding),
                 contentAlignment = Alignment.Center,
             ) {
-                CircularProgressIndicator()
+                CircularProgressIndicator(color = colors.primary)
             }
             return@Scaffold
         }
@@ -275,21 +306,40 @@ fun LibraryScreen(
                                 Text(
                                     text = "搜索提示词、图包或分级…",
                                     fontSize = 13.sp,
+                                    color = colors.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             },
-                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            },
                             trailingIcon = {
                                 if (uiState.searchQuery.isNotEmpty()) {
                                     IconButton(onClick = { onSearchChange("") }) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "清空")
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "清空",
+                                            tint = colors.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
                                     }
                                 }
                             },
                             singleLine = true,
                             maxLines = 1,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = colors.surface,
+                                unfocusedContainerColor = colors.surface,
+                                focusedBorderColor = colors.primary,
+                                unfocusedBorderColor = colors.outlineVariant,
+                            ),
                             modifier = Modifier.fillMaxWidth(),
                         )
 
@@ -318,31 +368,42 @@ fun LibraryScreen(
                                 modifier = Modifier.weight(1f, fill = false),
                             )
 
+                            val segColors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = colors.primaryContainer,
+                                activeContentColor = colors.primary,
+                                activeBorderColor = colors.primary.copy(alpha = 0.45f),
+                                inactiveContainerColor = colors.surface,
+                                inactiveContentColor = colors.onSurfaceVariant,
+                                inactiveBorderColor = colors.outlineVariant,
+                            )
+
                             SingleChoiceSegmentedButtonRow {
                                 SegmentedButton(
                                     selected = uiState.viewMode == LibraryViewMode.PACK_CARDS,
                                     onClick = { onChangeViewMode(LibraryViewMode.PACK_CARDS) },
-                                    shape = SegmentedButtonDefaults.itemShape(0, 2),
+                                    shape = SegmentedButtonDefaults.itemShape(0, 2, RoundedCornerShape(10.dp)),
+                                    colors = segColors,
                                     icon = {
                                         Icon(
                                             Icons.Rounded.AutoAwesomeMotion,
                                             contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(15.dp),
                                         )
                                     },
-                                ) { Text("卡片", fontSize = 12.sp) }
+                                ) { Text("卡片", fontSize = 12.sp, fontWeight = FontWeight.Medium) }
                                 SegmentedButton(
                                     selected = uiState.viewMode == LibraryViewMode.ALL_IMAGES,
                                     onClick = { onChangeViewMode(LibraryViewMode.ALL_IMAGES) },
-                                    shape = SegmentedButtonDefaults.itemShape(1, 2),
+                                    shape = SegmentedButtonDefaults.itemShape(1, 2, RoundedCornerShape(10.dp)),
+                                    colors = segColors,
                                     icon = {
                                         Icon(
                                             Icons.Rounded.GridView,
                                             contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(15.dp),
                                         )
                                     },
-                                ) { Text("纯图", fontSize = 12.sp) }
+                                ) { Text("纯图", fontSize = 12.sp, fontWeight = FontWeight.Medium) }
                             }
                         }
                     }
@@ -396,13 +457,14 @@ fun LibraryScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0x99000000)),
+                    .background(Color(0x8A070B12)),
                 contentAlignment = Alignment.Center,
             ) {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    tonalElevation = 8.dp,
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                    shadowElevation = 6.dp,
                     modifier = Modifier.padding(32.dp),
                 ) {
                     Column(
@@ -410,10 +472,11 @@ fun LibraryScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        CircularProgressIndicator()
+                        CircularProgressIndicator(color = colors.primary)
                         Text(
                             text = if (uiState.isImporting) uiState.importStatusText.ifBlank { "正在导入…" } else "正在处理文件…",
                             style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurface,
                         )
                     }
                 }
@@ -435,17 +498,21 @@ fun LibraryScreen(
     if (showImportSheet) {
         ModalBottomSheet(
             onDismissRequest = { showImportSheet = false },
+            containerColor = colors.surface,
+            tonalElevation = 0.dp,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
                     text = "添加到图库",
                     style = MaterialTheme.typography.titleLarge,
+                    color = colors.onSurface,
+                    modifier = Modifier.padding(bottom = 4.dp),
                 )
                 ImportOptionTile(
                     icon = Icons.Rounded.Add,
@@ -486,27 +553,55 @@ private fun SelectionTopBar(
     count: Int,
     selectAll: Boolean,
     enabled: Boolean,
+    downloadEnabled: Boolean,
     onCancel: () -> Unit,
     onSelectAll: () -> Unit,
     onExport: () -> Unit,
+    onDownload: (() -> Unit)?,
     onDelete: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     TopAppBar(
-        title = { Text("已选 $count 项", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        title = {
+            Text(
+                text = "已选 $count 项",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = colors.primaryContainer,
+            titleContentColor = colors.onPrimaryContainer,
+            navigationIconContentColor = colors.onPrimaryContainer,
+            actionIconContentColor = colors.onPrimaryContainer,
+        ),
         navigationIcon = {
             IconButton(onClick = onCancel, enabled = enabled) {
                 Icon(Icons.Rounded.Close, contentDescription = "退出选择")
             }
         },
         actions = {
-            TextButton(onClick = onSelectAll, enabled = enabled) { Text(if (selectAll) "全选" else "取消全选") }
-            TextButton(onClick = onExport, enabled = enabled) { Text("导出") }
+            TextButton(onClick = onSelectAll, enabled = enabled) {
+                Text(if (selectAll) "全选" else "取消全选", fontWeight = FontWeight.SemiBold)
+            }
+            if (onDownload != null) {
+                TextButton(onClick = onDownload, enabled = enabled && downloadEnabled) {
+                    Text("下载", fontWeight = FontWeight.SemiBold)
+                }
+                IconButton(onClick = onExport, enabled = enabled) {
+                    Icon(Icons.Rounded.FolderZip, contentDescription = "导出 ZIP")
+                }
+            } else {
+                TextButton(onClick = onExport, enabled = enabled) {
+                    Text("导出", fontWeight = FontWeight.SemiBold)
+                }
+            }
             TextButton(
                 onClick = onDelete,
                 enabled = enabled,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) { Text("删除") }
+                colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
+            ) { Text("删除", fontWeight = FontWeight.SemiBold) }
         },
     )
 }
@@ -522,6 +617,7 @@ private fun CategoryDropdownSelector(
     modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
     val currentLabel = when {
         onlyFavorites -> "收藏"
         selectedPackId != null -> packs.firstOrNull { it.id == selectedPackId }?.name ?: "全部"
@@ -538,18 +634,25 @@ private fun CategoryDropdownSelector(
                 .clickable { expanded = true }
                 .padding(vertical = 6.dp, horizontal = 2.dp),
         ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 3.dp, height = 14.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(colors.primary),
+            )
+            Spacer(Modifier.width(2.dp))
             Text(
                 text = currentLabel,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onBackground,
+                color = colors.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = "切换合集",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = colors.primary,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -557,18 +660,25 @@ private fun CategoryDropdownSelector(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
+            containerColor = colors.surface,
         ) {
             val allSelected = !onlyFavorites && selectedPackId == null
             DropdownMenuItem(
                 text = {
                     Text(
                         text = "全部",
-                        fontWeight = if (allSelected) FontWeight.Bold else FontWeight.Normal,
+                        fontWeight = if (allSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (allSelected) colors.primary else colors.onSurface,
                     )
                 },
                 trailingIcon = {
                     if (allSelected) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 },
                 onClick = {
@@ -591,13 +701,19 @@ private fun CategoryDropdownSelector(
                         )
                         Text(
                             text = "收藏",
-                            fontWeight = if (onlyFavorites) FontWeight.Bold else FontWeight.Normal,
+                            fontWeight = if (onlyFavorites) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (onlyFavorites) colors.primary else colors.onSurface,
                         )
                     }
                 },
                 trailingIcon = {
                     if (onlyFavorites) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 },
                 onClick = {
@@ -607,21 +723,30 @@ private fun CategoryDropdownSelector(
             )
 
             if (packs.isNotEmpty()) {
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    color = colors.outlineVariant,
+                )
                 packs.forEach { pack ->
                     val isPackSelected = !onlyFavorites && selectedPackId == pack.id
                     DropdownMenuItem(
                         text = {
                             Text(
                                 text = pack.name,
-                                fontWeight = if (isPackSelected) FontWeight.Bold else FontWeight.Normal,
+                                fontWeight = if (isPackSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isPackSelected) colors.primary else colors.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         },
                         trailingIcon = {
                             if (isPackSelected) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(
+                                    Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
                             }
                         },
                         onClick = {
@@ -644,14 +769,24 @@ private fun SlideshowHeroCard(
 ) {
     val coverSlide = slides.firstOrNull { it.isAllowed } ?: slides.firstOrNull()
     val coverModel = coverSlide?.let { resolveCoilModel(it.image.localPath, it.image.sourceRef) }
+    val isDark = LocalAppDarkTheme.current
+    val colors = MaterialTheme.colorScheme
+
+    val cardBg = if (isDark) Color(0xFF111C2D) else Color(0xFFEEF6FF)
+    val gradientStops = if (isDark) {
+        listOf(Color(0xF5111C2D), Color(0xD8142238), Color(0x50111C2D))
+    } else {
+        listOf(Color(0xFAEEF6FF), Color(0xE6F2F8FF), Color(0x66EEF6FF))
+    }
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = NaiIndigo,
-        tonalElevation = 4.dp,
+        shape = RoundedCornerShape(16.dp),
+        color = cardBg,
+        border = BorderStroke(1.dp, colors.primary.copy(alpha = if (isDark) 0.28f else 0.22f)),
+        tonalElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .height(172.dp),
+            .height(166.dp),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             if (coverModel != null && coverSlide.isAllowed) {
@@ -661,51 +796,51 @@ private fun SlideshowHeroCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .alpha(0.42f),
+                        .alpha(if (isDark) 0.34f else 0.26f),
                 )
             }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(Color(0xEE11132A), Color(0xBB161A36), Color(0x5511132A)),
-                        ),
-                    ),
+                    .background(Brush.horizontalGradient(gradientStops)),
             )
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(18.dp),
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(colors.primary.copy(alpha = 0.12f))
+                            .padding(horizontal = 7.dp, vertical = 2.5.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Slideshow,
                             contentDescription = null,
-                            tint = NaiCream,
-                            modifier = Modifier.size(18.dp),
+                            tint = colors.primary,
+                            modifier = Modifier.size(14.dp),
                         )
                         Text(
                             text = "幻灯片预览器",
-                            color = NaiCream,
-                            fontSize = 12.sp,
+                            color = colors.primary,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
                     Text(
                         text = if (slides.isNotEmpty()) "${slides.size} 张作品就绪" else "导入图包开始浏览",
-                        color = Color.White,
+                        color = colors.onSurface,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
                         text = "全屏滑动 · 双指缩放 · 一键复制提示词",
-                        color = Color.White.copy(alpha = 0.78f),
+                        color = colors.onSurfaceVariant,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -717,36 +852,43 @@ private fun SlideshowHeroCard(
                         Button(
                             onClick = onStartSlideshow,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = NaiCream,
-                                contentColor = NaiIndigo,
+                                containerColor = colors.primary,
+                                contentColor = colors.onPrimary,
                             ),
-                            shape = RoundedCornerShape(999.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("播放幻灯片", fontWeight = FontWeight.SemiBold)
+                            Text("播放幻灯片", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                         OutlinedButton(
                             onClick = onStartShuffle,
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = colors.surface.copy(alpha = 0.85f),
+                                contentColor = colors.primary,
+                            ),
+                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f)),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         ) {
-                            Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("随机浏览")
+                            Text("随机浏览", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         }
                     } else {
                         Button(
                             onClick = onOpenImport,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = NaiCream,
-                                contentColor = NaiIndigo,
+                                containerColor = colors.primary,
+                                contentColor = colors.onPrimary,
                             ),
-                            shape = RoundedCornerShape(999.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         ) {
-                            Icon(Icons.Rounded.FolderZip, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.FolderZip, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("导入 ZIP / .naiv5", fontWeight = FontWeight.SemiBold)
+                            Text("导入 ZIP / .naiv5", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -767,6 +909,7 @@ private fun DocumentGalleryCard(
     onLongClick: () -> Unit,
     onPlaySlideshow: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     val firstAllowed = if (fileHidden) {
         null
     } else {
@@ -783,11 +926,19 @@ private fun DocumentGalleryCard(
         doc.prompts.firstOrNull()?.params?.get("size")?.substringBefore('(')?.trim().orEmpty()
     }
 
-    ElevatedCard(
-        shape = RoundedCornerShape(18.dp),
+    val shape = RoundedCornerShape(14.dp)
+    Surface(
+        shape = shape,
+        color = colors.surface,
+        border = BorderStroke(
+            width = if (selectionActive && isSelected) 2.dp else 1.dp,
+            color = if (selectionActive && isSelected) colors.primary else colors.outlineVariant,
+        ),
+        tonalElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .then(selectionDecoration(selectionActive, isSelected, 18))
+            .clip(shape)
+            .then(selectionDecoration(selectionActive, isSelected, 14))
             .combinedClickable(onClick = onOpenDocument, onLongClickLabel = "选择文件", onLongClick = onLongClick),
     ) {
         Column {
@@ -795,7 +946,7 @@ private fun DocumentGalleryCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(0.88f)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    .background(colors.surfaceContainer),
             ) {
                 if (coverModel != null) {
                     AsyncImage(
@@ -814,8 +965,8 @@ private fun DocumentGalleryCard(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.InsertDriveFile,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.size(36.dp),
+                            tint = colors.primary.copy(alpha = 0.42f),
+                            modifier = Modifier.size(34.dp),
                         )
                     }
                 }
@@ -855,24 +1006,26 @@ private fun DocumentGalleryCard(
                         FileSelectionMark(isSelected)
                     } else if (doc.images.isNotEmpty()) {
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = Color(0xAA0A0C18),
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xCC0D1524),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.PhotoLibrary,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = Color(0xFFD8E9FF),
                                     modifier = Modifier.size(11.dp),
                                 )
                                 Text(
                                     text = "${doc.images.size}",
                                     color = Color.White,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = PromptMonoFont,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
@@ -883,46 +1036,50 @@ private fun DocumentGalleryCard(
                 if (!selectionActive && doc.images.isNotEmpty()) {
                     Surface(
                         shape = CircleShape,
-                        color = Color(0xCC13142C),
+                        color = colors.primary.copy(alpha = 0.92f),
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(8.dp)
-                            .size(34.dp)
-                            .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                            .size(32.dp)
+                            .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                            .clip(CircleShape)
                             .clickable(onClick = onPlaySlideshow),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = "播放此文档幻灯片",
-                                tint = NaiCream,
-                                modifier = Modifier.size(20.dp),
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp),
                             )
                         }
                     }
                 }
             }
 
+            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.65f))
+
             Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(11.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Text(
                     text = doc.displayTitle,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface,
                 )
                 if (mergedPositive.isNotBlank()) {
                     DyedPromptPreviewText(
                         text = mergedPositive,
                         maxLines = 2,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = colors.onSurfaceVariant,
                     )
                 } else if (doc.note.isNotBlank()) {
                     Text(
                         text = doc.note,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = colors.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -944,17 +1101,26 @@ private fun SlideGridTile(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     val model = resolveCoilModel(slide.image.localPath, slide.image.sourceRef)
     val sizeParam = slide.primaryPrompt?.params?.get("size")?.substringBefore('(')?.trim().orEmpty()
     val imageName = slide.image.caption
         .ifBlank { slide.image.sourceRef.substringAfterLast('/').substringAfterLast('\\') }
         .ifBlank { slide.documentTitle }
 
-    ElevatedCard(
-        shape = RoundedCornerShape(16.dp),
+    val shape = RoundedCornerShape(14.dp)
+    Surface(
+        shape = shape,
+        color = colors.surface,
+        border = BorderStroke(
+            width = if (selectionActive && isSelected) 2.dp else 1.dp,
+            color = if (selectionActive && isSelected) colors.primary else colors.outlineVariant,
+        ),
+        tonalElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .then(selectionDecoration(selectionActive, isSelected, 16))
+            .clip(shape)
+            .then(selectionDecoration(selectionActive, isSelected, 14))
             .combinedClickable(onClick = onClick, onLongClickLabel = "选择图片", onLongClick = onLongClick),
     ) {
         Column {
@@ -962,7 +1128,7 @@ private fun SlideGridTile(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(0.88f)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    .background(colors.surfaceContainer),
             ) {
                 if (model != null) {
                     AsyncImage(
@@ -1002,11 +1168,14 @@ private fun SlideGridTile(
                 }
             }
 
+            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.65f))
+
             // Pure image mode: show the complete image name without truncation
             Text(
                 text = imageName,
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
             )
         }
@@ -1028,14 +1197,14 @@ private fun selectionDecoration(active: Boolean, checked: Boolean, radius: Int):
 private fun FileSelectionMark(checked: Boolean) {
     val colors = MaterialTheme.colorScheme
     Surface(
-        modifier = Modifier.size(25.dp),
+        modifier = Modifier.size(24.dp),
         shape = CircleShape,
-        color = if (checked) colors.primary else Color(0xAA13142C),
-        border = androidx.compose.foundation.BorderStroke(1.dp, if (checked) colors.primary else Color.White.copy(alpha = 0.8f)),
+        color = if (checked) colors.primary else Color(0xB30D1524),
+        border = BorderStroke(1.dp, if (checked) colors.primary else Color.White.copy(alpha = 0.85f)),
     ) {
         if (checked) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.onPrimary, modifier = Modifier.size(17.dp))
+                Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.onPrimary, modifier = Modifier.size(16.dp))
             }
         }
     }
@@ -1048,39 +1217,47 @@ private fun ImportOptionTile(
     subtitle: String,
     onClick: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(12.dp),
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, colors.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(44.dp),
+                shape = RoundedCornerShape(10.dp),
+                color = colors.primaryContainer,
+                border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.25f)),
+                modifier = Modifier.size(42.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        tint = colors.primary,
                     )
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface,
+                )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.onSurfaceVariant,
                 )
             }
         }
@@ -1089,9 +1266,11 @@ private fun ImportOptionTile(
 
 @Composable
 private fun EmptyLibraryNotice(onOpenImport: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -1099,19 +1278,40 @@ private fun EmptyLibraryNotice(onOpenImport: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.PhotoLibrary,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(40.dp),
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = colors.primaryContainer,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.PhotoLibrary,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+            }
+            Text(
+                text = "暂无符合条件的提示词或图片",
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.onSurface,
             )
-            Text("暂无符合条件的提示词或图片", style = MaterialTheme.typography.titleMedium)
             Text(
                 text = "尝试调高右上角分级上限、清空搜索关键词，或批量导入 .zip / .naiv5 合集。",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.onSurfaceVariant,
             )
-            Button(onClick = onOpenImport) { Text("批量导入") }
+            Button(
+                onClick = onOpenImport,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primary,
+                    contentColor = colors.onPrimary,
+                ),
+            ) {
+                Text("批量导入", fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
