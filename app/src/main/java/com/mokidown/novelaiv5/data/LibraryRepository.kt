@@ -200,6 +200,86 @@ class LibraryRepository(context: Context) {
         }
     }
 
+    suspend fun updateRawSource(documentId: String, nextRawContent: String): LibrarySnapshot =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val current = readLibraryLocked()
+                var changedPackId: String? = null
+                val nextDocuments = current.documents.map { doc ->
+                    if (doc.id != documentId) {
+                        doc
+                    } else {
+                        changedPackId = doc.packId
+                        val reparsed = Naiv5Parser.parseDocument(
+                            text = nextRawContent,
+                            fileName = doc.fileName,
+                            packId = doc.packId,
+                            packName = doc.packName,
+                            relativePath = doc.relativePath,
+                            id = doc.id,
+                        )
+                        val packDir = File(packsDir, doc.packId)
+                        val docDir = doc.relativePath
+                            .takeIf { it.isNotBlank() && !doc.id.startsWith("png-") && !doc.id.startsWith("gallery-") }
+                            ?.let { File(packDir, it).parentFile }
+                            ?: packDir
+                        val existingByRef = doc.images.associateBy { it.sourceRef.trim().lowercase() }
+                        val existingByName = doc.images.associateBy {
+                            it.sourceRef.substringAfterLast('/').substringAfterLast('\\').lowercase()
+                        }
+                        val resolvedImages = if (
+                            reparsed.images.isEmpty() &&
+                            (doc.id.startsWith("png-") || doc.id.startsWith("gallery-"))
+                        ) {
+                            doc.images
+                        } else {
+                            val parsedResolved = reparsed.images.map { img ->
+                                val cleanRef = img.sourceRef.trim().removePrefix("./")
+                                val existing = existingByRef[img.sourceRef.trim().lowercase()]
+                                    ?: existingByName[cleanRef.substringAfterLast('/').substringAfterLast('\\').lowercase()]
+                                val candidatePath = existing?.localPath
+                                    ?: ownedFile(File(docDir, cleanRef).path)?.absolutePath
+                                    ?: ownedFile(File(packDir, cleanRef).path)?.absolutePath
+                                img.copy(localPath = candidatePath)
+                            }
+                            val parsedRefs = parsedResolved.mapTo(mutableSetOf()) { it.sourceRef.trim().lowercase() }
+                            val companions = doc.images.filter {
+                                it.id.startsWith("companion-") && it.sourceRef.trim().lowercase() !in parsedRefs
+                            }
+                            parsedResolved + companions
+                        }
+                        val updatedDoc = reparsed.copy(
+                            images = resolvedImages,
+                            importedAt = doc.importedAt,
+                            isFavorite = doc.isFavorite,
+                        )
+                        persistDocumentSourceIfWritable(updatedDoc)
+                        updatedDoc
+                    }
+                }
+                val nextPacks = if (changedPackId == null) {
+                    current.packs
+                } else {
+                    val byPack = nextDocuments.groupBy { it.packId }
+                    current.packs.map { pack ->
+                        if (pack.id != changedPackId) {
+                            pack
+                        } else {
+                            val pDocs = byPack[pack.id].orEmpty()
+                            pack.copy(
+                                documentCount = pDocs.size,
+                                imageCount = pDocs.sumOf { it.images.size },
+                                archiveSha256 = null,
+                            )
+                        }
+                    }
+                }
+                val next = current.copy(packs = nextPacks, documents = nextDocuments)
+                writeLibraryLocked(next)
+                next
+            }
+        }
+
     suspend fun updateImageRating(
         documentId: String,
         imageId: String,

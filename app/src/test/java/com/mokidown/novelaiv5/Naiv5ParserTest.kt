@@ -1,11 +1,13 @@
 package com.mokidown.novelaiv5
 
+import androidx.compose.ui.graphics.Color
 import com.mokidown.novelaiv5.model.AppSettings
 import com.mokidown.novelaiv5.model.FileRating
 import com.mokidown.novelaiv5.model.RatingLevel
 import com.mokidown.novelaiv5.model.ThemeMode
 import com.mokidown.novelaiv5.parser.DyeKind
 import com.mokidown.novelaiv5.parser.Naiv5Parser
+import com.mokidown.novelaiv5.parser.Naiv5SyntaxHighlighter
 import com.mokidown.novelaiv5.parser.NaturalSort
 import com.mokidown.novelaiv5.parser.PromptTokenizer
 import kotlinx.serialization.encodeToString
@@ -191,5 +193,40 @@ class Naiv5ParserTest {
         assertEquals(0, reparsedAgain.rating.stars)
         assertEquals(RatingLevel.R_18, reparsedAgain.images[0].rating)
         assertEquals(RatingLevel.R_12, reparsedAgain.images[1].rating)
+    }
+
+    @Test
+    fun highlightsNaiv5SourceWithMokidownPalette() {
+        val sample = """
+            @title: 星夜
+            @rating: R-15**
+            @note: 测试笔记
+            novelaiv5 draw --steps 28 1.3::neon::, {bloom}, [soft], artist:wlop, source#hug -n "lowres"
+            ![封面 | rating:R-12](./assets/cover.png)
+        """.trimIndent()
+
+        val light = Naiv5SyntaxHighlighter.highlight(sample, isDark = false)
+        val dark = Naiv5SyntaxHighlighter.highlight(sample, isDark = true)
+
+        assertEquals(sample, light.text)
+        assertEquals(sample, dark.text)
+
+        fun spanColorAt(target: String, annotated: androidx.compose.ui.text.AnnotatedString): Color? {
+            val idx = annotated.text.indexOf(target)
+            assertTrue("Missing $target", idx >= 0)
+            return annotated.spanStyles.firstOrNull { idx in it.start until it.end }?.item?.color
+        }
+
+        assertEquals(Color(0xFF7C3AED), spanColorAt("@title:", light))
+        assertEquals(Color(0xFFC084FC), spanColorAt("@title:", dark))
+        assertEquals(Color(0xFF0369A1), spanColorAt("@note:", light))
+        assertEquals(Color(0xFF4F46E5), spanColorAt("novelaiv5 draw", light))
+        assertEquals(Color(0xFF0F766E), spanColorAt("--steps", light))
+        assertEquals(Color(0xFF92400E), spanColorAt("neon", light))
+        assertEquals(Color(0xFF9333EA), spanColorAt("artist:wlop", light))
+        assertEquals(Color(0xFF059669), spanColorAt("source#hug", light))
+        assertEquals(Color(0xFFDC2626), spanColorAt("-n", light))
+        assertEquals(Color(0xFFC2410C), spanColorAt("R-12", light))
+        assertEquals(Color(0xFF94A3B8), spanColorAt("./assets/cover.png", dark))
     }
 }

@@ -258,6 +258,7 @@ private fun NovelAiV5App(viewModel: MainViewModel) {
                 },
                 onToggleFavorite = { viewModel.toggleFavorite(docId) },
                 onSaveNote = { nextNote -> viewModel.updateNote(docId, nextNote) },
+                onSaveRawSource = { nextRaw -> viewModel.saveRawSource(docId, nextRaw) },
                 onCopied = viewModel::showCopied,
                 isDeleting = uiState.isManagingSelection,
                 onDeleteDocument = {

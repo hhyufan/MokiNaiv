@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -44,7 +43,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -80,6 +78,7 @@ import com.mokidown.novelaiv5.ui.components.CopyablePromptBlock
 import com.mokidown.novelaiv5.ui.components.DeleteFilesDialog
 import com.mokidown.novelaiv5.ui.components.DyeLegendRow
 import com.mokidown.novelaiv5.ui.components.FileRatingPickerButton
+import com.mokidown.novelaiv5.ui.components.Naiv5SourceEditorDialog
 import com.mokidown.novelaiv5.ui.components.RatingPickerButton
 import com.mokidown.novelaiv5.ui.components.resolveCoilModel
 import com.mokidown.novelaiv5.ui.theme.PromptMonoFont
@@ -93,6 +92,7 @@ fun DocumentDetailScreen(
     onPlaySlideshow: (imageIndex: Int) -> Unit,
     onToggleFavorite: () -> Unit,
     onSaveNote: (String) -> Unit,
+    onSaveRawSource: (String) -> Unit,
     onCopied: (String) -> Unit,
     isDeleting: Boolean,
     onDeleteDocument: () -> Unit,
@@ -567,43 +567,15 @@ fun DocumentDetailScreen(
     }
 
     if (showRawSource) {
-        ModalBottomSheet(
-            onDismissRequest = { showRawSource = false },
-            containerColor = colors.surface,
-            tonalElevation = 0.dp,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = ".naiv5 源码 (${document.fileName})",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.onSurface,
-                )
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = colors.surfaceContainerLow,
-                    border = BorderStroke(1.dp, colors.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Box(modifier = Modifier.padding(12.dp)) {
-                        SelectionContainer {
-                            Text(
-                                text = document.rawContent,
-                                fontFamily = PromptMonoFont,
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp,
-                                color = colors.onSurface,
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        Naiv5SourceEditorDialog(
+            fileName = document.fileName,
+            initialContent = document.rawContent,
+            onSave = { nextContent ->
+                showRawSource = false
+                onSaveRawSource(nextContent)
+            },
+            onCopied = { onCopied("源码") },
+            onDismiss = { showRawSource = false },
+        )
     }
 }

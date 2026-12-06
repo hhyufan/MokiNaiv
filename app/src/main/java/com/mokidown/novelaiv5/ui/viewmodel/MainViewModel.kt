@@ -307,6 +307,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveRawSource(documentId: String, rawContent: String) {
+        viewModelScope.launch {
+            val snapshot = repository.updateRawSource(documentId, rawContent)
+            _uiState.update {
+                it.copy(
+                    packs = snapshot.packs,
+                    documents = snapshot.documents,
+                    statusMessage = MokiMessage("源码已保存并更新"),
+                )
+            }
+        }
+    }
+
     fun updateImageRating(documentId: String, imageId: String, rating: RatingLevel) {
         viewModelScope.launch {
             val snapshot = repository.updateImageRating(documentId, imageId, rating)
