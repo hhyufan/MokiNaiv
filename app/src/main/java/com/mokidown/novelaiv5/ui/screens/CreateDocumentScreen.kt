@@ -305,12 +305,13 @@ fun CreateDocumentScreen(
                                     ) {
                                         Surface(
                                             shape = CircleShape,
-                                            color = Color(0xCC0D1524),
+                                            color = colors.surface.copy(alpha = 0.92f),
+                                            border = BorderStroke(1.dp, colors.outlineVariant),
                                         ) {
                                             Icon(
                                                 Icons.Rounded.Close,
                                                 contentDescription = "移除此图片",
-                                                tint = Color.White,
+                                                tint = colors.onSurface,
                                                 modifier = Modifier
                                                     .padding(3.dp)
                                                     .size(16.dp),

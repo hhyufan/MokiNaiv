@@ -88,12 +88,13 @@ import com.mokidown.novelaiv5.model.Naiv5Document
 import com.mokidown.novelaiv5.model.RatingLevel
 import com.mokidown.novelaiv5.model.SlideItem
 import com.mokidown.novelaiv5.parser.Naiv5Parser
+import androidx.compose.foundation.BorderStroke
 import com.mokidown.novelaiv5.ui.components.PromptCopyIcon
 import com.mokidown.novelaiv5.ui.components.RatingPickerButton
 import com.mokidown.novelaiv5.ui.components.SizeTagPill
 import com.mokidown.novelaiv5.ui.components.ZoomableSlideImage
 import com.mokidown.novelaiv5.ui.components.resolveCoilModel
-import com.mokidown.novelaiv5.ui.theme.MokiBlueDark
+import com.mokidown.novelaiv5.ui.theme.LocalAppDarkTheme
 import com.mokidown.novelaiv5.ui.theme.PromptMonoFont
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -119,15 +120,17 @@ fun SlideshowScreen(
     val clipboard = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val isDark = LocalAppDarkTheme.current
+    val colors = MaterialTheme.colorScheme
 
-    // Ensure crisp light status-bar icons on the dark cinematic slideshow canvas
-    DisposableEffect(view) {
+    // Sync status-bar & navigation-bar icon appearance with the active Light/Dark theme
+    DisposableEffect(view, isDark) {
         val window = (context as? Activity)?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         val prevLightStatus = controller?.isAppearanceLightStatusBars
         val prevLightNav = controller?.isAppearanceLightNavigationBars
-        controller?.isAppearanceLightStatusBars = false
-        controller?.isAppearanceLightNavigationBars = false
+        controller?.isAppearanceLightStatusBars = !isDark
+        controller?.isAppearanceLightNavigationBars = !isDark
         onDispose {
             if (prevLightStatus != null) controller.isAppearanceLightStatusBars = prevLightStatus
             if (prevLightNav != null) controller.isAppearanceLightNavigationBars = prevLightNav
@@ -138,15 +141,22 @@ fun SlideshowScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF070810)),
+                .background(colors.background),
             contentAlignment = Alignment.Center,
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("当前筛选条件下没有可预览的图片", color = Color.White)
-                Button(onClick = onBack) { Text("返回图库") }
+                Text("当前筛选条件下没有可预览的图片", color = colors.onBackground)
+                Button(
+                    onClick = onBack,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary,
+                    ),
+                ) { Text("返回图库") }
             }
         }
         return
@@ -229,13 +239,13 @@ fun SlideshowScreen(
     }
 
     Scaffold(
-        containerColor = Color(0xFF070810),
+        containerColor = colors.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { _ ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF070810)),
+                .background(colors.background),
         ) {
             // 1. Main HorizontalPager Slideshow Canvas
             HorizontalPager(
@@ -271,51 +281,59 @@ fun SlideshowScreen(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .blur(32.dp)
-                                    .alpha(0.55f),
+                                    .alpha(if (isDark) 0.48f else 0.35f),
                             )
                         }
-                        Column(
-                            modifier = Modifier
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = colors.surface.copy(alpha = 0.94f),
+                            border = BorderStroke(1.dp, colors.outlineVariant),
+                            shadowElevation = 2.dp,
+                            modifier = Modifier.padding(24.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.VisibilityOff,
-                                contentDescription = null,
-                                tint = Color(slide.image.rating.colorHex),
-                                modifier = Modifier.size(36.dp),
-                            )
-                            Text(
-                                text = "图片已按分级过滤 (${slide.image.rating.code})",
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 16.sp,
-                            )
-                            Text(
-                                text = "当前最高显示上限为 ${settings.maxRatingLevel.code}",
-                                color = Color.White.copy(alpha = 0.78f),
-                                fontSize = 13.sp,
-                            )
-                            if (canPeek) {
-                                OutlinedButton(
-                                    onClick = { unlockedSlideIds[slide.id] = true },
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        containerColor = Color.Transparent,
-                                        contentColor = Color.White,
-                                    ),
-                                    shape = RoundedCornerShape(999.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("临时查看此图")
-                                }
-                            } else {
-                                Text(
-                                    text = "R-18 及以上内容不提供临时查看",
-                                    color = Color.White.copy(alpha = 0.7f),
-                                    fontSize = 13.sp,
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.VisibilityOff,
+                                    contentDescription = null,
+                                    tint = Color(slide.image.rating.colorHex),
+                                    modifier = Modifier.size(34.dp),
                                 )
+                                Text(
+                                    text = "图片已按分级过滤 (${slide.image.rating.code})",
+                                    color = colors.onSurface,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.5.sp,
+                                )
+                                Text(
+                                    text = "当前最高显示上限为 ${settings.maxRatingLevel.code}",
+                                    color = colors.onSurfaceVariant,
+                                    fontSize = 12.5.sp,
+                                )
+                                if (canPeek) {
+                                    OutlinedButton(
+                                        onClick = { unlockedSlideIds[slide.id] = true },
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = colors.primaryContainer.copy(alpha = 0.65f),
+                                            contentColor = colors.primary,
+                                        ),
+                                        border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.38f)),
+                                        shape = RoundedCornerShape(10.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("临时查看此图", fontWeight = FontWeight.Medium)
+                                    }
+                                } else {
+                                    Text(
+                                        text = "R-18 及以上内容不提供临时查看",
+                                        color = colors.onSurfaceVariant,
+                                        fontSize = 12.5.sp,
+                                    )
+                                }
                             }
                         }
                     }
@@ -334,7 +352,11 @@ fun SlideshowScreen(
                         .fillMaxWidth()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color(0xD9070810), Color(0x80070810), Color.Transparent),
+                                listOf(
+                                    colors.surface.copy(alpha = 0.96f),
+                                    colors.surface.copy(alpha = 0.84f),
+                                    Color.Transparent,
+                                ),
                             ),
                         )
                         .statusBarsPadding()
@@ -348,14 +370,14 @@ fun SlideshowScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = "返回",
-                                tint = Color.White,
+                                tint = colors.onSurface,
                             )
                         }
 
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = currentSlide.documentTitle,
-                                color = Color.White,
+                                color = colors.onSurface,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 15.sp,
                                 maxLines = 1,
@@ -363,7 +385,7 @@ fun SlideshowScreen(
                             )
                             Text(
                                 text = "${pagerState.currentPage + 1} / ${slides.size} · ${currentSlide.packName}",
-                                color = Color(0xFFB4C5DC),
+                                color = colors.onSurfaceVariant,
                                 fontFamily = PromptMonoFont,
                                 fontSize = 11.5.sp,
                                 maxLines = 1,
@@ -378,7 +400,7 @@ fun SlideshowScreen(
                             Icon(
                                 imageVector = Icons.Rounded.FileDownload,
                                 contentDescription = "下载当前图片",
-                                tint = Color.White.copy(alpha = if (canDownload && !isDownloading) 1f else 0.38f),
+                                tint = colors.onSurface.copy(alpha = if (canDownload && !isDownloading) 1f else 0.35f),
                             )
                         }
 
@@ -386,7 +408,7 @@ fun SlideshowScreen(
                             Icon(
                                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (isPlaying) "暂停幻灯片" else "自动播放幻灯片",
-                                tint = if (isPlaying) MokiBlueDark else Color.White,
+                                tint = if (isPlaying) colors.primary else colors.onSurface,
                             )
                         }
 
@@ -394,7 +416,7 @@ fun SlideshowScreen(
                             Icon(
                                 imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                 contentDescription = "收藏",
-                                tint = if (isFavorite) Color(0xFFFB7185) else Color.White,
+                                tint = if (isFavorite) Color(0xFFFB7185) else colors.onSurface,
                             )
                         }
                     }
@@ -413,7 +435,11 @@ fun SlideshowScreen(
                         .fillMaxWidth()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color(0xBD070B12), Color(0xF2070B12)),
+                                listOf(
+                                    Color.Transparent,
+                                    colors.background.copy(alpha = 0.80f),
+                                    colors.background.copy(alpha = 0.96f),
+                                ),
                             ),
                         )
                         .navigationBarsPadding()
@@ -434,9 +460,10 @@ fun SlideshowScreen(
                                     modifier = Modifier
                                         .size(if (active) 54.dp else 46.dp)
                                         .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.surfaceContainer)
                                         .border(
                                             width = if (active) 2.dp else 1.dp,
-                                            color = if (active) MokiBlueDark else Color.White.copy(alpha = 0.22f),
+                                            color = if (active) colors.primary else colors.outlineVariant,
                                             shape = RoundedCornerShape(10.dp),
                                         )
                                         .clickable {
@@ -468,7 +495,7 @@ fun SlideshowScreen(
                                             Icon(
                                                 imageVector = Icons.Rounded.VisibilityOff,
                                                 contentDescription = null,
-                                                tint = Color.White.copy(alpha = 0.85f),
+                                                tint = colors.onSurface.copy(alpha = 0.85f),
                                                 modifier = Modifier.size(16.dp),
                                             )
                                         }
@@ -489,16 +516,13 @@ fun SlideshowScreen(
                     // Image information and copy actions
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = Color(0xE60F1724),
+                        color = colors.surface.copy(alpha = 0.96f),
+                        border = BorderStroke(1.dp, colors.outlineVariant),
+                        shadowElevation = if (isDark) 4.dp else 2.dp,
                         tonalElevation = 0.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                            .border(
-                                1.dp,
-                                Color(0xFF283A54),
-                                RoundedCornerShape(16.dp),
-                            ),
+                            .padding(horizontal = 12.dp),
                     ) {
                         Column(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -512,7 +536,7 @@ fun SlideshowScreen(
                             ) {
                                 Text(
                                     text = currentSlide.image.caption.ifBlank { currentSlide.documentTitle },
-                                    color = Color(0xFFE7EEF8),
+                                    color = colors.onSurface,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 13.5.sp,
                                     lineHeight = 19.sp,
@@ -543,51 +567,61 @@ fun SlideshowScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     if (currentSlide.mergedPositive.isNotBlank()) {
+                                        val posContentColor = if (isDark) colors.onPrimaryContainer else colors.primary
                                         FilledTonalButton(
                                             onClick = { copyAndNotify("正向提示词", currentSlide.mergedPositive) },
                                             shape = RoundedCornerShape(9.dp),
+                                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.28f)),
                                             colors = ButtonDefaults.filledTonalButtonColors(
-                                                containerColor = Color(0xFF143158),
-                                                contentColor = Color(0xFFD8E9FF),
+                                                containerColor = colors.primaryContainer,
+                                                contentColor = posContentColor,
                                             ),
                                             contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
                                         ) {
                                             PromptCopyIcon(
                                                 copied = copiedTag == "正向提示词",
                                                 contentDescription = null,
-                                                tint = Color(0xFFD8E9FF),
+                                                tint = posContentColor,
                                                 modifier = Modifier.size(14.dp),
                                             )
                                             Spacer(Modifier.width(5.dp))
                                             Text(
                                                 text = if (copiedTag == "正向提示词") "已复制" else "复制正向",
                                                 fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium,
+                                                fontWeight = FontWeight.SemiBold,
                                             )
                                         }
                                     }
 
                                     if (currentSlide.mergedNegative.isNotBlank()) {
+                                        val negBg = if (isDark) Color(0xFF3A1A26) else Color(0xFFFFF1F2)
+                                        val negFg = if (isDark) Color(0xFFFECDD3) else Color(0xFFE11D48)
+                                        val negBorder = if (isDark) {
+                                            Color(0xFFF43F5E).copy(alpha = 0.35f)
+                                        } else {
+                                            Color(0xFFFECDD3)
+                                        }
                                         FilledTonalButton(
                                             onClick = { copyAndNotify("负向提示词", currentSlide.mergedNegative) },
                                             shape = RoundedCornerShape(9.dp),
+                                            border = BorderStroke(1.dp, negBorder),
                                             colors = ButtonDefaults.filledTonalButtonColors(
-                                                containerColor = Color(0xFF3A1A26),
-                                                contentColor = Color(0xFFFECDD3),
+                                                containerColor = negBg,
+                                                contentColor = negFg,
                                             ),
                                             contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
                                         ) {
                                             PromptCopyIcon(
                                                 copied = copiedTag == "负向提示词",
                                                 contentDescription = null,
-                                                tint = Color(0xFFFECDD3),
+                                                tint = negFg,
                                                 modifier = Modifier.size(14.dp),
                                             )
                                             Spacer(Modifier.width(5.dp))
                                             Text(
                                                 text = if (copiedTag == "负向提示词") "已复制" else "复制负向",
                                                 fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium,
+                                                fontWeight = FontWeight.SemiBold,
                                             )
                                         }
                                     }
@@ -596,24 +630,24 @@ fun SlideshowScreen(
                                         OutlinedButton(
                                             onClick = { copyAndNotify("Bot 指令", currentSlide.drawCommand) },
                                             shape = RoundedCornerShape(9.dp),
-                                            border = androidx.compose.foundation.BorderStroke(
-                                                1.dp,
-                                                MokiBlueDark.copy(alpha = 0.45f),
+                                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.38f)),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = colors.surfaceContainerLow,
+                                                contentColor = colors.primary,
                                             ),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF93C5FD)),
                                             contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
                                         ) {
                                             PromptCopyIcon(
                                                 copied = copiedTag == "Bot 指令",
                                                 contentDescription = null,
-                                                tint = Color(0xFF93C5FD),
+                                                tint = colors.primary,
                                                 modifier = Modifier.size(14.dp),
                                             )
                                             Spacer(Modifier.width(5.dp))
                                             Text(
                                                 text = if (copiedTag == "Bot 指令") "已复制" else "指令",
                                                 fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium,
+                                                fontWeight = FontWeight.SemiBold,
                                             )
                                         }
                                     }
