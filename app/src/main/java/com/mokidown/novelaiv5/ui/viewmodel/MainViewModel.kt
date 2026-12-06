@@ -151,6 +151,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun downloadImages(ids: List<String>, folder: Uri? = null, filteredCount: Int = 0) {
+        if (ids.isEmpty()) return
+        val errorMessage = "下载失败，请检查图片来源或保存空间"
+        manageSelection(errorMessage) {
+            val saved = repository.downloadImages(ids, folder)
+            if (saved == 0) {
+                showMessage(errorMessage, MessageTone.ERROR)
+                return@manageSelection
+            }
+            val skipped = ids.size - saved + filteredCount
+            val location = if (folder == null) "到「下载/MokiNaiv」" else ""
+            val detail = if (skipped > 0) "，跳过 $skipped 张" else ""
+            showMessage("已下载 $saved 张图片$location$detail")
+        }
+    }
+
     fun deleteSelection(selection: LibrarySelection, onDeleted: () -> Unit = {}) {
         manageSelection("删除失败，请重试") {
             val (snapshot, count) = repository.deleteSelection(selection)

@@ -1,5 +1,6 @@
 package com.mokidown.novelaiv5.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,29 +27,32 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -91,10 +96,16 @@ fun DocumentDetailScreen(
     onDeleteDocument: () -> Unit,
     onUpdateImageRating: (String, RatingLevel) -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     if (document == null) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.background),
+            contentAlignment = Alignment.Center,
+        ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("未找到该提示词文档")
+                Text("未找到该提示词文档", color = colors.onBackground)
                 TextButton(onClick = onBack) { Text("返回") }
             }
         }
@@ -117,11 +128,19 @@ fun DocumentDetailScreen(
     }
 
     Scaffold(
+        containerColor = colors.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = colors.background,
+                ),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "返回",
+                            tint = colors.onBackground,
+                        )
                     }
                 },
                 title = {
@@ -129,29 +148,49 @@ fun DocumentDetailScreen(
                         text = document.displayTitle,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onBackground,
                     )
                 },
                 actions = {
                     if (!visibility.hidden && document.rawContent.isNotBlank()) {
                         IconButton(onClick = { showRawSource = true }) {
-                            Icon(Icons.Rounded.Code, contentDescription = "查看源码")
+                            Icon(
+                                Icons.Rounded.Code,
+                                contentDescription = "查看源码",
+                                tint = colors.primary,
+                            )
                         }
                     }
                     IconButton(onClick = onToggleFavorite) {
                         Icon(
                             imageVector = if (document.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = "收藏",
-                            tint = if (document.isFavorite) Color(0xFFFB7185) else MaterialTheme.colorScheme.onSurface,
+                            tint = if (document.isFavorite) Color(0xFFFB7185) else colors.onSurfaceVariant,
                         )
                     }
                     Box {
                         IconButton(onClick = { showDocumentMenu = true }, enabled = !isDeleting) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "更多文档操作")
+                            Icon(
+                                Icons.Rounded.MoreVert,
+                                contentDescription = "更多文档操作",
+                                tint = colors.onSurfaceVariant,
+                            )
                         }
-                        DropdownMenu(expanded = showDocumentMenu, onDismissRequest = { showDocumentMenu = false }) {
+                        DropdownMenu(
+                            expanded = showDocumentMenu,
+                            onDismissRequest = { showDocumentMenu = false },
+                            containerColor = colors.surface,
+                        ) {
                             DropdownMenuItem(
-                                text = { Text("删除文档", color = MaterialTheme.colorScheme.error) },
-                                leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                text = { Text("删除文档", color = colors.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = colors.error,
+                                    )
+                                },
                                 onClick = {
                                     showDocumentMenu = false
                                     confirmDelete = true
@@ -169,22 +208,24 @@ fun DocumentDetailScreen(
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (visibility.hidden) {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.errorContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, colors.error.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
-                        modifier = Modifier.padding(20.dp),
+                        modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text("文档内容已屏蔽", style = MaterialTheme.typography.titleMedium)
+                        Text("文档内容已屏蔽", style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
                         Text(
                             "该文件分级为 ${document.rating.displayText}，高于当前设置的 ${settings.maxRatingLevel.code}。",
                             style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
                         )
                     }
                 }
@@ -202,17 +243,34 @@ fun DocumentDetailScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "示例图片 (${galleryImages.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 3.5.dp, height = 14.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(colors.primary),
+                        )
+                        Text(
+                            text = "示例图片 (${galleryImages.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.onBackground,
+                        )
+                    }
                     Button(
                         onClick = { onPlaySlideshow(0) },
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.primary,
+                            contentColor = colors.onPrimary,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("幻灯片预览")
+                        Text("幻灯片预览", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
 
@@ -224,11 +282,14 @@ fun DocumentDetailScreen(
                         val allowed = !visibility.hidden &&
                             Naiv5Parser.isRatingAllowed(img.rating, visibility.imageRatingLimit)
                         val model = resolveCoilModel(img.localPath, img.sourceRef)
+                        val cardShape = RoundedCornerShape(14.dp)
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = cardShape,
+                            color = colors.surface,
+                            border = BorderStroke(1.dp, colors.outlineVariant),
                             modifier = Modifier
-                                .width(176.dp)
+                                .width(172.dp)
+                                .clip(cardShape)
                                 .clickable { onPlaySlideshow(idx) },
                         ) {
                             Column {
@@ -236,7 +297,7 @@ fun DocumentDetailScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .aspectRatio(0.85f)
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                        .background(colors.surfaceContainer),
                                 ) {
                                     if (model != null) {
                                         AsyncImage(
@@ -267,12 +328,14 @@ fun DocumentDetailScreen(
                                         )
                                     }
                                 }
+                                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.65f))
                                 Text(
                                     text = img.caption.ifBlank { "Image ${idx + 1}" },
                                     style = MaterialTheme.typography.labelMedium,
+                                    color = colors.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(10.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
                                 )
                             }
                         }
@@ -290,6 +353,7 @@ fun DocumentDetailScreen(
                     Text(
                         text = "提示词 #${idx + 1}",
                         style = MaterialTheme.typography.titleMedium,
+                        color = colors.onBackground,
                     )
                 }
 
@@ -300,10 +364,31 @@ fun DocumentDetailScreen(
                     ) {
                         prompt.params.forEach { (k, v) ->
                             val label = Naiv5Parser.paramLabels[k] ?: k
-                            AssistChip(
-                                onClick = {},
-                                label = { Text("$label: ${if (v == "true") "开" else v}", fontSize = 12.sp) },
-                            )
+                            val displayVal = if (v == "true") "开" else v
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = colors.surface,
+                                border = BorderStroke(1.dp, colors.outlineVariant),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = "$label:",
+                                        fontSize = 11.5.sp,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = displayVal,
+                                        fontSize = 11.5.sp,
+                                        fontFamily = PromptMonoFont,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.primary,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -314,7 +399,7 @@ fun DocumentDetailScreen(
                     CopyablePromptBlock(
                         title = "正向提示词",
                         text = mergedPositive,
-                        accentColor = Color(0xFF6366F1),
+                        accentColor = colors.primary,
                         onCopied = onCopied,
                     )
                 }
@@ -330,7 +415,7 @@ fun DocumentDetailScreen(
                     CopyablePromptBlock(
                         title = "描述",
                         text = prompt.description,
-                        accentColor = Color(0xFF38BDF8),
+                        accentColor = Color(0xFF0EA5E9),
                         onCopied = onCopied,
                     )
                 }
@@ -339,7 +424,7 @@ fun DocumentDetailScreen(
                     CopyablePromptBlock(
                         title = "Bot 绘图指令",
                         text = cmd,
-                        accentColor = Color(0xFFF59E0B),
+                        accentColor = Color(0xFF0284C7),
                         onCopied = onCopied,
                     )
                 }
@@ -347,8 +432,9 @@ fun DocumentDetailScreen(
 
             // Note Section
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(14.dp),
+                color = colors.surface,
+                border = BorderStroke(1.dp, colors.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -357,20 +443,40 @@ fun DocumentDetailScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("备注 (@note)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 3.dp, height = 13.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(colors.primary),
+                            )
+                            Text(
+                                text = "备注 (@note)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.onSurface,
+                            )
+                        }
+                        Spacer(Modifier.height(5.dp))
                         Text(
                             text = document.note.ifBlank { "暂无备注，点击右侧编辑" },
                             style = MaterialTheme.typography.bodyMedium,
                             color = if (document.note.isBlank()) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                colors.onSurfaceVariant
                             } else {
-                                MaterialTheme.colorScheme.onSurface
+                                colors.onSurface
                             },
                         )
                     }
                     IconButton(onClick = { editingNote = true }) {
-                        Icon(Icons.Rounded.Edit, contentDescription = "编辑备注")
+                        Icon(
+                            Icons.Rounded.Edit,
+                            contentDescription = "编辑备注",
+                            tint = colors.primary,
+                        )
                     }
                 }
             }
@@ -391,7 +497,9 @@ fun DocumentDetailScreen(
     if (editingNote) {
         AlertDialog(
             onDismissRequest = { editingNote = false },
-            title = { Text("编辑备注") },
+            containerColor = colors.surface,
+            shape = RoundedCornerShape(16.dp),
+            title = { Text("编辑备注", color = colors.onSurface) },
             text = {
                 OutlinedTextField(
                     value = noteDraft,
@@ -399,14 +507,28 @@ fun DocumentDetailScreen(
                     label = { Text("@note") },
                     minLines = 2,
                     maxLines = 5,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = colors.surfaceContainerLow,
+                        unfocusedContainerColor = colors.surfaceContainerLow,
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.outlineVariant,
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
             },
             confirmButton = {
-                Button(onClick = {
-                    editingNote = false
-                    onSaveNote(noteDraft)
-                }) { Text("保存") }
+                Button(
+                    onClick = {
+                        editingNote = false
+                        onSaveNote(noteDraft)
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary,
+                    ),
+                ) { Text("保存") }
             },
             dismissButton = {
                 TextButton(onClick = { editingNote = false }) { Text("取消") }
@@ -415,23 +537,41 @@ fun DocumentDetailScreen(
     }
 
     if (showRawSource) {
-        ModalBottomSheet(onDismissRequest = { showRawSource = false }) {
+        ModalBottomSheet(
+            onDismissRequest = { showRawSource = false },
+            containerColor = colors.surface,
+            tonalElevation = 0.dp,
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(16.dp)
-                    .padding(bottom = 24.dp),
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(".naiv5 源码 (${document.fileName})", style = MaterialTheme.typography.titleMedium)
-                SelectionContainer {
-                    Text(
-                        text = document.rawContent,
-                        fontFamily = PromptMonoFont,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                    )
+                Text(
+                    text = ".naiv5 源码 (${document.fileName})",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.onSurface,
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.surfaceContainerLow,
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Box(modifier = Modifier.padding(12.dp)) {
+                        SelectionContainer {
+                            Text(
+                                text = document.rawContent,
+                                fontFamily = PromptMonoFont,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                color = colors.onSurface,
+                            )
+                        }
+                    }
                 }
             }
         }

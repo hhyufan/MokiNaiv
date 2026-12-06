@@ -2,6 +2,7 @@ package com.mokidown.novelaiv5
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -44,7 +45,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handleIncomingIntent(intent)
 
         setContent {
-            NovelAiV5Theme {
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            NovelAiV5Theme(themeMode = uiState.settings.themeMode) {
                 NovelAiV5App(viewModel = viewModel)
             }
         }
@@ -81,6 +83,8 @@ private fun NovelAiV5App(viewModel: MainViewModel) {
     var showSettings by remember { mutableStateOf(false) }
     var exportIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var exportImagesOnly by rememberSaveable { mutableStateOf(false) }
+    var pendingDownloadIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var pendingFilteredDownloads by rememberSaveable { mutableStateOf(0) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip"),
@@ -103,6 +107,24 @@ private fun NovelAiV5App(viewModel: MainViewModel) {
     ) { treeUri ->
         if (treeUri != null) {
             viewModel.importFolder(treeUri)
+        }
+    }
+
+    val downloadFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { folder ->
+        val ids = pendingDownloadIds
+        val filtered = pendingFilteredDownloads
+        pendingDownloadIds = arrayListOf()
+        pendingFilteredDownloads = 0
+        if (folder != null) viewModel.downloadImages(ids, folder, filtered)
+    }
+
+    fun downloadImages(ids: List<String>, filtered: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            viewModel.downloadImages(ids, filteredCount = filtered)
+        } else {
+            pendingDownloadIds = ArrayList(ids)
+            pendingFilteredDownloads = filtered
+            downloadFolderLauncher.launch(null)
         }
     }
 
@@ -155,6 +177,7 @@ private fun NovelAiV5App(viewModel: MainViewModel) {
                     exportLauncher.launch(viewModel.exportName(selection))
                 },
                 onDeleteSelection = viewModel::deleteSelection,
+                onDownloadImages = ::downloadImages,
             )
         }
 
@@ -212,6 +235,8 @@ private fun NovelAiV5App(viewModel: MainViewModel) {
                 onToggleFavorite = viewModel::toggleFavorite,
                 onUpdateImageRating = viewModel::updateImageRating,
                 onCopied = viewModel::showCopied,
+                isDownloading = uiState.isManagingSelection,
+                onDownloadImage = { id -> downloadImages(listOf(id), 0) },
             )
         }
 

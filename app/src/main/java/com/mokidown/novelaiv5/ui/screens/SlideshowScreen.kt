@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Visibility
@@ -92,7 +93,8 @@ import com.mokidown.novelaiv5.ui.components.RatingPickerButton
 import com.mokidown.novelaiv5.ui.components.SizeTagPill
 import com.mokidown.novelaiv5.ui.components.ZoomableSlideImage
 import com.mokidown.novelaiv5.ui.components.resolveCoilModel
-import com.mokidown.novelaiv5.ui.theme.NaiCream
+import com.mokidown.novelaiv5.ui.theme.MokiBlueDark
+import com.mokidown.novelaiv5.ui.theme.PromptMonoFont
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -109,6 +111,8 @@ fun SlideshowScreen(
     onToggleFavorite: (String) -> Unit,
     onUpdateImageRating: (String, String, RatingLevel) -> Unit,
     onCopied: (String) -> Unit,
+    isDownloading: Boolean,
+    onDownloadImage: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -159,6 +163,7 @@ fun SlideshowScreen(
     val unlockedSlideIds = remember { mutableStateMapOf<String, Boolean>() }
 
     val currentSlide = slides[pagerState.currentPage]
+    val canDownload = currentSlide.isAllowed || unlockedSlideIds[currentSlide.id] == true
     val currentDoc = documentsById[currentSlide.documentId]
     val fileHidden = Naiv5Parser.resolveFileRatingVisibility(currentSlide.fileRating, settings.maxRatingLevel).hidden
     val isFavorite = currentDoc?.isFavorite == true
@@ -358,10 +363,22 @@ fun SlideshowScreen(
                             )
                             Text(
                                 text = "${pagerState.currentPage + 1} / ${slides.size} · ${currentSlide.packName}",
-                                color = Color.White.copy(alpha = 0.72f),
-                                fontSize = 12.sp,
+                                color = Color(0xFFB4C5DC),
+                                fontFamily = PromptMonoFont,
+                                fontSize = 11.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { onDownloadImage(currentSlide.id) },
+                            enabled = canDownload && !isDownloading,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FileDownload,
+                                contentDescription = "下载当前图片",
+                                tint = Color.White.copy(alpha = if (canDownload && !isDownloading) 1f else 0.38f),
                             )
                         }
 
@@ -369,7 +386,7 @@ fun SlideshowScreen(
                             Icon(
                                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (isPlaying) "暂停幻灯片" else "自动播放幻灯片",
-                                tint = if (isPlaying) NaiCream else Color.White,
+                                tint = if (isPlaying) MokiBlueDark else Color.White,
                             )
                         }
 
@@ -396,7 +413,7 @@ fun SlideshowScreen(
                         .fillMaxWidth()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color(0xB8070810), Color(0xF0070810)),
+                                listOf(Color.Transparent, Color(0xBD070B12), Color(0xF2070B12)),
                             ),
                         )
                         .navigationBarsPadding()
@@ -415,12 +432,12 @@ fun SlideshowScreen(
                                 val thumbModel = resolveCoilModel(slide.image.localPath, slide.image.sourceRef)
                                 Box(
                                     modifier = Modifier
-                                        .size(if (active) 56.dp else 48.dp)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .size(if (active) 54.dp else 46.dp)
+                                        .clip(RoundedCornerShape(10.dp))
                                         .border(
-                                            width = if (active) 2.5.dp else 1.dp,
-                                            color = if (active) NaiCream else Color.White.copy(alpha = 0.22f),
-                                            shape = RoundedCornerShape(12.dp),
+                                            width = if (active) 2.dp else 1.dp,
+                                            color = if (active) MokiBlueDark else Color.White.copy(alpha = 0.22f),
+                                            shape = RoundedCornerShape(10.dp),
                                         )
                                         .clickable {
                                             scope.launch { pagerState.animateScrollToPage(idx) }
@@ -460,7 +477,7 @@ fun SlideshowScreen(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
                                             .padding(4.dp)
-                                            .size(7.dp)
+                                            .size(6.5.dp)
                                             .clip(CircleShape)
                                             .background(Color(slide.image.rating.colorHex)),
                                     )
@@ -471,16 +488,16 @@ fun SlideshowScreen(
 
                     // Image information and copy actions
                     Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = Color(0xDE131628),
-                        tonalElevation = 8.dp,
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xE60F1724),
+                        tonalElevation = 0.dp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp)
                             .border(
                                 1.dp,
-                                Color.White.copy(alpha = 0.12f),
-                                RoundedCornerShape(22.dp),
+                                Color(0xFF283A54),
+                                RoundedCornerShape(16.dp),
                             ),
                     ) {
                         Column(
@@ -495,9 +512,9 @@ fun SlideshowScreen(
                             ) {
                                 Text(
                                     text = currentSlide.image.caption.ifBlank { currentSlide.documentTitle },
-                                    color = Color.White,
+                                    color = Color(0xFFE7EEF8),
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 14.sp,
+                                    fontSize = 13.5.sp,
                                     lineHeight = 19.sp,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -528,54 +545,76 @@ fun SlideshowScreen(
                                     if (currentSlide.mergedPositive.isNotBlank()) {
                                         FilledTonalButton(
                                             onClick = { copyAndNotify("正向提示词", currentSlide.mergedPositive) },
+                                            shape = RoundedCornerShape(9.dp),
                                             colors = ButtonDefaults.filledTonalButtonColors(
-                                                containerColor = Color(0xFF312E81),
-                                                contentColor = Color(0xFFE0E7FF),
+                                                containerColor = Color(0xFF143158),
+                                                contentColor = Color(0xFFD8E9FF),
                                             ),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
                                         ) {
                                             PromptCopyIcon(
                                                 copied = copiedTag == "正向提示词",
                                                 contentDescription = null,
+                                                tint = Color(0xFFD8E9FF),
                                                 modifier = Modifier.size(14.dp),
                                             )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(if (copiedTag == "正向提示词") "已复制" else "复制正向", fontSize = 12.sp)
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(
+                                                text = if (copiedTag == "正向提示词") "已复制" else "复制正向",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            )
                                         }
                                     }
 
                                     if (currentSlide.mergedNegative.isNotBlank()) {
                                         FilledTonalButton(
                                             onClick = { copyAndNotify("负向提示词", currentSlide.mergedNegative) },
+                                            shape = RoundedCornerShape(9.dp),
                                             colors = ButtonDefaults.filledTonalButtonColors(
-                                                containerColor = Color(0xFF3F1D2B),
+                                                containerColor = Color(0xFF3A1A26),
                                                 contentColor = Color(0xFFFECDD3),
                                             ),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
                                         ) {
                                             PromptCopyIcon(
                                                 copied = copiedTag == "负向提示词",
                                                 contentDescription = null,
+                                                tint = Color(0xFFFECDD3),
                                                 modifier = Modifier.size(14.dp),
                                             )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(if (copiedTag == "负向提示词") "已复制" else "复制负向", fontSize = 12.sp)
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(
+                                                text = if (copiedTag == "负向提示词") "已复制" else "复制负向",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            )
                                         }
                                     }
 
                                     if (currentSlide.drawCommand.isNotBlank()) {
                                         OutlinedButton(
                                             onClick = { copyAndNotify("Bot 指令", currentSlide.drawCommand) },
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = NaiCream),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            shape = RoundedCornerShape(9.dp),
+                                            border = androidx.compose.foundation.BorderStroke(
+                                                1.dp,
+                                                MokiBlueDark.copy(alpha = 0.45f),
+                                            ),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF93C5FD)),
+                                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
                                         ) {
                                             PromptCopyIcon(
                                                 copied = copiedTag == "Bot 指令",
                                                 contentDescription = null,
+                                                tint = Color(0xFF93C5FD),
                                                 modifier = Modifier.size(14.dp),
                                             )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(if (copiedTag == "Bot 指令") "已复制" else "指令", fontSize = 12.sp)
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(
+                                                text = if (copiedTag == "Bot 指令") "已复制" else "指令",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            )
                                         }
                                     }
                                 }

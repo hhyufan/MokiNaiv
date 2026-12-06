@@ -313,6 +313,19 @@ class LibraryRepository(context: Context) {
             }
         }
 
+    suspend fun downloadImages(ids: List<String>, folderUri: Uri?): Int = withContext(Dispatchers.IO) {
+        val selectedIds = ids.toSet()
+        val images = mutex.withLock {
+            readLibraryLocked().documents.flatMap { document ->
+                document.images.mapNotNull { image ->
+                    val id = imageSelectionId(document.id, image.id)
+                    if (id in selectedIds) id to image else null
+                }
+            }.toMap()
+        }
+        ImageDownloads(appContext).save(ids.distinct().mapNotNull(images::get), folderUri) { ownedFile(it.localPath) }
+    }
+
     private fun documentFiles(doc: Naiv5Document): List<File> = buildList {
         doc.images.mapNotNullTo(this) { ownedFile(it.localPath) }
         doc.relativePath.takeIf { it.isNotBlank() }?.let { path ->
