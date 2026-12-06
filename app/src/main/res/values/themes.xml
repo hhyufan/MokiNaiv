@@ -1,3 +1,5 @@
 <resources>
-    <style name="Theme.MokiNaiv" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.MokiNaiv" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFF4F8FC</item>
+    </style>
 </resources>

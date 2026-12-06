@@ -113,12 +113,20 @@ data class PromptPack(
 )
 
 @Serializable
+enum class ThemeMode(val label: String) {
+    SYSTEM("跟随系统"),
+    LIGHT("浅色"),
+    DARK("深色"),
+}
+
+@Serializable
 data class AppSettings(
     val maxRatingLevel: RatingLevel = RatingLevel.R_15,
     val showRedactedPlaceholders: Boolean = false,
     val slideshowIntervalSec: Int = 5,
     val slideshowLoop: Boolean = true,
     val keepScreenOn: Boolean = true,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
 )
 
 data class SlideItem(

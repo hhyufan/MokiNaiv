@@ -1,11 +1,15 @@
 package com.mokidown.novelaiv5
 
+import com.mokidown.novelaiv5.model.AppSettings
 import com.mokidown.novelaiv5.model.FileRating
 import com.mokidown.novelaiv5.model.RatingLevel
+import com.mokidown.novelaiv5.model.ThemeMode
 import com.mokidown.novelaiv5.parser.DyeKind
 import com.mokidown.novelaiv5.parser.Naiv5Parser
 import com.mokidown.novelaiv5.parser.NaturalSort
 import com.mokidown.novelaiv5.parser.PromptTokenizer
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -135,5 +139,16 @@ class Naiv5ParserTest {
         assertEquals(2, doc.images.size)
         assertEquals(RatingLevel.R_18, doc.images[0].rating)
         assertEquals(RatingLevel.R_18, doc.images[1].rating)
+    }
+
+    @Test
+    fun appSettingsDefaultsToFollowSystemAndPersistsThemeMode() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val legacy = json.decodeFromString<AppSettings>("""{"maxRatingLevel":"R_15"}""")
+        assertEquals(ThemeMode.SYSTEM, legacy.themeMode)
+
+        val dark = legacy.copy(themeMode = ThemeMode.DARK)
+        val roundTrip = json.decodeFromString<AppSettings>(json.encodeToString(dark))
+        assertEquals(ThemeMode.DARK, roundTrip.themeMode)
     }
 }
