@@ -12,6 +12,7 @@ import com.mokidown.novelaiv5.model.Naiv5Document
 import com.mokidown.novelaiv5.model.NewDocumentDraft
 import com.mokidown.novelaiv5.model.PromptPack
 import com.mokidown.novelaiv5.model.RatingLevel
+import com.mokidown.novelaiv5.model.SearchMode
 import com.mokidown.novelaiv5.model.SlideItem
 import com.mokidown.novelaiv5.model.imageSelectionId
 import com.mokidown.novelaiv5.parser.Naiv5Parser
@@ -589,14 +590,14 @@ class LibraryRepository(context: Context) {
             val visibility = Naiv5Parser.resolveFileRatingVisibility(doc.rating, settings.maxRatingLevel)
             if (visibility.hidden && !settings.showRedactedPlaceholders) continue
 
-            if (!search.matchesText(doc)) continue
+            if (!search.matchesSlideDocument(doc)) continue
 
             val primaryPrompt = doc.prompts.firstOrNull()
             val (mergedPos, mergedNeg) = Naiv5Parser.mergePromptSections(primaryPrompt)
             val drawCmd = Naiv5Parser.buildDrawCommand(primaryPrompt)
 
             for (image in doc.images) {
-                if (!search.matchesImage(image.rating)) continue
+                if (doc.search.mode == SearchMode.ALL && !search.matchesImage(image.rating)) continue
                 val allowed = !visibility.hidden &&
                     Naiv5Parser.isRatingAllowed(image.rating, visibility.imageRatingLimit)
                 if (!allowed && !settings.showRedactedPlaceholders) continue

@@ -1,5 +1,6 @@
 package com.mokidown.novelaiv5.parser
 
+import com.mokidown.novelaiv5.model.DocumentVisibility
 import com.mokidown.novelaiv5.model.FileRating
 import com.mokidown.novelaiv5.model.FileRatingVisibility
 import com.mokidown.novelaiv5.model.Naiv5Character
@@ -8,48 +9,66 @@ import com.mokidown.novelaiv5.model.Naiv5Image
 import com.mokidown.novelaiv5.model.Naiv5Prompt
 import com.mokidown.novelaiv5.model.NewDocumentDraft
 import com.mokidown.novelaiv5.model.RatingLevel
+import com.mokidown.novelaiv5.model.SearchMode
+import com.mokidown.novelaiv5.model.SearchPolicy
 import java.util.UUID
 
 object Naiv5Parser {
 
     private val ratingDirective = Regex("""^@rating\s*[:：]\s*(.*)$""", RegexOption.IGNORE_CASE)
     private val ratingStarSplit = Regex("""^(.*?)(\**)$""")
-    private val drawStart = Regex("""^(?:novelaiv5(?:[ \t]+draw\b)?|draw\b)(?=\s|$)[ \t]*""", RegexOption.IGNORE_CASE)
+    private val drawStart = Regex(
+        """^(?:(?:novelaiv5(?:[ \t]+draw\b)?|draw\b)(?=\s|,|，|:|：|$)[ \t,，]*)+""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val drawCommandPrefixRegex = Regex(
+        """^((?:(?:novelaiv5(?:[ \t]+draw\b)?|draw\b)(?=\s|,|，|:|：|$)[ \t,，]*)+(?:(?:--(?:steps|size|scale|cfg-rescale|ref|ref-mode|ref-strength|same-outfit|quality|uc-preset|sampler|model)|-s)\s+\S+\s*|--no-ref\b\s*)*)(.+)$""",
+        RegexOption.IGNORE_CASE,
+    )
     private val promptField = Regex(
-        """^(?:[-*]\s+)?(?:\*\*)?(Character(?:\s+(\d+))?|Description|角色(?:\s*(\d+))?|描述)(?:\*\*)?\s*[:：]\s*(?:\*\*)?(.*)$""",
+        """^(?:[-*]\s+)?(?:\*\*)?(Characters?(?:\s*#?\s*(\d+))?|Descriptions?|角色(?:\s*#?\s*(\d+))?|人物(?:\s*#?\s*(\d+))?|(?:画面|场景)?描述)(?:\*\*)?\s*[:：]\s*(?:\*\*)?(.*)$""",
         RegexOption.IGNORE_CASE,
     )
     private val polarityLine = Regex(
         """^(?:\*\*)?(Positive(?:\s+Prompt)?|Negative(?:\s+Prompt)?|Undesired\s+Content|正向(?:提示词)?|负向(?:提示词)?|反向(?:提示词)?)(?:\*\*)?\s*[:：]\s*(?:\*\*)?(.*)$""",
         RegexOption.IGNORE_CASE,
     )
+    private val textBlockHeaderRegex = Regex("""^Text\s*[:：](.*)$""", RegexOption.IGNORE_CASE)
+    private val textBlockStart = Regex("""^[\t ]*Text\s*[:：]""", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
     private val noteDirective = Regex("""^@note\s*[:：]\s*(.*)$""", RegexOption.IGNORE_CASE)
     private val mdNoteQuote = Regex("""^>\s*(?:说明|note)\s*[:：]\s*(.*)$""", RegexOption.IGNORE_CASE)
     private val titleDirective = Regex("""^@title\s*[:：]\s*(.*)$""", RegexOption.IGNORE_CASE)
-    private val metaDirective = Regex("""^@(?:rating|mode|tags)\s*[:：]""", RegexOption.IGNORE_CASE)
-    private val bracketSectionRegex = Regex("""^\[(settings|base|uc|notes|examples|character\b([^\]]*))]${'$'}""", RegexOption.IGNORE_CASE)
+    private val visibilityDirective = Regex("""^@visibility\s*[:：]\s*(.*)$""", RegexOption.IGNORE_CASE)
+    private val searchDirective = Regex("""^@search\s*[:：]\s*(.*)$""", RegexOption.IGNORE_CASE)
+    private val tagsDirective = Regex("""^@tags\s*[:：]\s*(.*)$""", RegexOption.IGNORE_CASE)
+    private val metaDirective = Regex("""^@(?:rating|mode|tags|visibility|search)\s*[:：]""", RegexOption.IGNORE_CASE)
+    private val bracketSectionRegex = Regex("""^\[(settings|base|uc|notes|examples|characters?\b([^\]]*))]${'$'}""", RegexOption.IGNORE_CASE)
     private val mdHeadingRegex = Regex(
-        """^#{1,4}\s+(Base Prompt|Character Prompts|Undesired Content|Recommended Settings|Tuning Notes)\b""",
+        """^#{1,4}\s+(Base Prompt|Characters?(?:\s+Prompts?)?|Undesired Content|Recommended Settings|Tuning Notes)\b""",
         RegexOption.IGNORE_CASE,
     )
     private val fenceRegex = Regex("""^(?:`{3,}|~{3,})""")
     private val fenceCloseRegex = Regex("""^(?:`{3,}|~{3,})\s*$""")
     private val kvBoldRegex = Regex("""^-\s+\*\*([^*]+)\*\*\s*[:：]\s*(.+)$""")
     private val charBulletRegex = Regex(
-        """^-\s+\*\*Character\s+(\d+)(?:[（(](?:建议位置[:：])?([^）)]+)[）)])?\*\*""",
+        """^(?:[-*]\s+)?(?:\*\*)?(?:Characters?|角色|人物)\s*#?\s*(\d+)(?:[（(](?:建议位置[:：])?([^）)]+)[）)])?(?:\*\*)?(?:\s*[:：]\s*(.*))?$""",
         RegexOption.IGNORE_CASE,
     )
 
-    private val negPatterns = listOf(
-        Regex("""(?:^|\s)(?:-n|--uc|--negative)\s+"([^"]*)"\s*$""", RegexOption.IGNORE_CASE),
-        Regex("""(?:^|\s)(?:-n|--uc|--negative)\s+'([^']*)'\s*$""", RegexOption.IGNORE_CASE),
-        Regex("""(?:^|\s)(?:-n|--uc|--negative)\s+"([^"]*)"""", RegexOption.IGNORE_CASE),
-        Regex("""(?:^|\s)(?:-n|--uc|--negative)\s+'([^']*)'""", RegexOption.IGNORE_CASE),
+    private val negQuotedRegex = Regex(
+        """(?:^|(?<=[\s,，.。;；)）"']))[ \t]*(?:-n|--uc|--negative)[ \t]+(?:"([^"]*)"|'([^']*)')""",
+        RegexOption.IGNORE_CASE,
     )
-    private val negUnquotedRegex = Regex("""(?:^|\s)(?:-n|--uc|--negative)\s+([\s\S]+)$""", RegexOption.IGNORE_CASE)
-    private val flagValRegex = Regex("""^--(steps|size|scale|cfg-rescale|ref|quality|uc-preset|sampler)\s+(\S+)\s*""", RegexOption.IGNORE_CASE)
+    private val negUnquotedRegex = Regex(
+        """(?:^|(?<=[\s,，.。;；)）"']))[ \t]*(?:-n|--uc|--negative)[ \t]+([\s\S]+)$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val flagValRegex = Regex(
+        """^(?:--(steps|size|scale|cfg-rescale|ref|ref-mode|ref-strength|same-outfit|quality|uc-preset|sampler|model)|-(s))\s+(\S+)\s*""",
+        RegexOption.IGNORE_CASE,
+    )
     private val boolFlagRegex = Regex("""^--(no-ref)\b\s*""", RegexOption.IGNORE_CASE)
-    private val optionCheckRegex = Regex("""^(?:--[\w-]+|-n)(?:\s|$)""")
+    private val optionCheckRegex = Regex("""^(?:--[\w-]+|-[ns])(?:\s|$)""")
     private val undesiredCheckRegex = Regex("""^(?:-n|--uc|--negative)(?:\s|$)""", RegexOption.IGNORE_CASE)
     private val inlineRatingTokenRegex = Regex("""^(?:G|R-?12|R-?15|R-?18G?|PG-?13)$""", RegexOption.IGNORE_CASE)
 
@@ -58,6 +77,7 @@ object Naiv5Parser {
         "size" to "画幅",
         "scale" to "Guidance",
         "cfg_rescale" to "Rescale",
+        "s" to "Strength",
         "sampler" to "采样器",
         "quality" to "Quality",
         "uc_preset" to "UC 预设",
@@ -106,9 +126,30 @@ object Naiv5Parser {
         )
     }
 
+    fun parseTags(raw: String, existing: List<String> = emptyList()): List<String> {
+        val result = existing.toMutableList()
+        val seen = existing.mapTo(mutableSetOf()) { it.lowercase() }
+        for (part in raw.split(Regex("""[,\uFF0C]+"""))) {
+            val tag = part.trim()
+            if (tag.isNotEmpty() && seen.add(tag.lowercase())) {
+                result.add(tag)
+            }
+        }
+        return result
+    }
+
     fun buildDocumentSource(draft: NewDocumentDraft, images: List<Pair<String, String>>): String = buildString {
         appendLine("@title: ${draft.title.lineSequence().joinToString(" ").trim()}")
         appendLine("@rating: ${draft.rating.code}")
+        if (draft.visibility != DocumentVisibility.ALWAYS) {
+            appendLine("@visibility: ${draft.visibility.code}")
+        }
+        if (draft.search.mode != SearchMode.ALL) {
+            appendLine("@search: ${draft.search.displayText}")
+        }
+        if (draft.tags.isNotEmpty()) {
+            appendLine("@tags: ${draft.tags.joinToString(", ")}")
+        }
         val note = draft.note.lineSequence().joinToString(" ").trim()
         if (note.isNotBlank()) appendLine("@note: $note")
 
@@ -116,7 +157,9 @@ object Naiv5Parser {
             .filterNot { line ->
                 val trimmed = line.trim()
                 titleDirective.matches(trimmed) || ratingDirective.matches(trimmed) ||
-                    noteDirective.matches(trimmed) || mdNoteQuote.matches(trimmed)
+                    visibilityDirective.matches(trimmed) || searchDirective.matches(trimmed) ||
+                    tagsDirective.matches(trimmed) || noteDirective.matches(trimmed) ||
+                    mdNoteQuote.matches(trimmed)
             }
             .joinToString("\n")
             .trim()
@@ -138,11 +181,22 @@ object Naiv5Parser {
             .filterIndexed { index, line ->
                 val trimmed = line.trim()
                 index !in imageLines && !titleDirective.matches(trimmed) && !ratingDirective.matches(trimmed) &&
-                    !noteDirective.matches(trimmed) && !mdNoteQuote.matches(trimmed)
+                    !visibilityDirective.matches(trimmed) && !searchDirective.matches(trimmed) &&
+                    !tagsDirective.matches(trimmed) && !noteDirective.matches(trimmed) &&
+                    !mdNoteQuote.matches(trimmed)
             }
             .joinToString("\n").trim()
         appendLine("@title: ${document.displayTitle.lineSequence().joinToString(" ").trim()}")
         appendLine("@rating: ${document.rating.displayText}")
+        if (document.visibility != DocumentVisibility.ALWAYS) {
+            appendLine("@visibility: ${document.visibility.code}")
+        }
+        if (document.search.mode != SearchMode.ALL) {
+            appendLine("@search: ${document.search.displayText}")
+        }
+        if (document.tags.isNotEmpty()) {
+            appendLine("@tags: ${document.tags.joinToString(", ")}")
+        }
         if (document.note.isNotBlank()) {
             appendLine("@note: ${document.note.lineSequence().joinToString(" ").trim()}")
         }
@@ -272,11 +326,27 @@ object Naiv5Parser {
         packName: String = "本地导入",
         relativePath: String = fileName,
         id: String = UUID.randomUUID().toString(),
+    ): Naiv5Document = parseDocument(text, fileName, packId, packName, relativePath, id, null)
+
+    internal fun parsePromptDraft(text: String, onPromptLine: (Int, String) -> Unit): List<Naiv5Prompt> =
+        parseDocument(text, "draft.naiv5", "", "", "", "", onPromptLine).prompts
+
+    private fun parseDocument(
+        text: String,
+        fileName: String,
+        packId: String,
+        packName: String,
+        relativePath: String,
+        id: String,
+        onPromptLine: ((Int, String) -> Unit)?,
     ): Naiv5Document {
         val lines = text.split(Regex("""\r?\n"""))
         val rating = readFileRating(text)
 
         var title = ""
+        var visibility = DocumentVisibility.ALWAYS
+        var search = SearchPolicy.ALL
+        var tags = emptyList<String>()
         var note = ""
         var hasExplicitNote = false
         val images = mutableListOf<Naiv5Image>()
@@ -285,16 +355,16 @@ object Naiv5Parser {
         var inStructured = false
         var section = ""
         val structuredParams = linkedMapOf<String, String>()
-        val structuredBase = mutableListOf<String>()
-        val structuredUc = mutableListOf<String>()
+        val structuredBase = mutableListOf<SourceLine>()
+        val structuredUc = mutableListOf<SourceLine>()
         val structuredChars = mutableListOf<MutableCharSection>()
         var currentChar: MutableCharSection? = null
-        val plainLines = mutableListOf<String>()
-        var drawLines: MutableList<String>? = null
+        val plainLines = mutableListOf<SourceLine>()
+        var drawLines: MutableList<SourceLine>? = null
 
         fun flushDraw() {
             val active = drawLines ?: return
-            val prompt = parseDrawBlock(active)
+            val prompt = parseDrawBlock(active, onPromptLine)
             if (
                 prompt.positive.isNotBlank() ||
                 prompt.negative.isNotBlank() ||
@@ -308,9 +378,10 @@ object Naiv5Parser {
         }
 
         for ((index, rawLine) in lines.withIndex()) {
+            val line = SourceLine(index, rawLine)
             val trimmed = rawLine.trim()
             if (trimmed.isEmpty()) {
-                drawLines?.add("")
+                drawLines?.add(line.copy(text = ""))
                 continue
             }
 
@@ -336,9 +407,11 @@ object Naiv5Parser {
                 continue
             }
             val quoteNote = mdNoteQuote.matchEntire(trimmed)
-            if (quoteNote != null && !hasExplicitNote) {
-                note = quoteNote.groupValues[1].trim()
-                hasExplicitNote = true
+            if (quoteNote != null) {
+                if (!hasExplicitNote) {
+                    note = quoteNote.groupValues[1].trim()
+                    hasExplicitNote = true
+                }
                 continue
             }
 
@@ -348,13 +421,31 @@ object Naiv5Parser {
                 title = titleMatch.groupValues[1].trim()
                 continue
             }
+            val visMatch = visibilityDirective.matchEntire(trimmed)
+            if (visMatch != null) {
+                flushDraw()
+                visibility = DocumentVisibility.normalize(visMatch.groupValues[1])
+                continue
+            }
+            val searchMatch = searchDirective.matchEntire(trimmed)
+            if (searchMatch != null) {
+                flushDraw()
+                search = SearchPolicy.parse(searchMatch.groupValues[1])
+                continue
+            }
+            val tagsMatch = tagsDirective.matchEntire(trimmed)
+            if (tagsMatch != null) {
+                flushDraw()
+                tags = parseTags(tagsMatch.groupValues[1], tags)
+                continue
+            }
             if (metaDirective.containsMatchIn(trimmed)) {
                 continue
             }
 
             if (drawStart.containsMatchIn(trimmed)) {
                 flushDraw()
-                drawLines = mutableListOf(trimmed)
+                drawLines = mutableListOf(line.copy(text = trimmed))
                 continue
             }
 
@@ -366,7 +457,9 @@ object Naiv5Parser {
                 currentChar = null
                 if (kind.startsWith("character")) {
                     section = "character"
-                    val rest = bracketSec.groupValues[1].drop("character".length).trim()
+                    val rest = bracketSec.groupValues[1]
+                        .replaceFirst(Regex("""^characters?""", RegexOption.IGNORE_CASE), "")
+                        .trim()
                     val pos = Regex("""\|\s*position\s*:\s*(.+)$""", RegexOption.IGNORE_CASE).find(rest)
                     val idx = Regex("""^(\d+)""").find(rest)
                     val created = MutableCharSection(
@@ -405,7 +498,7 @@ object Naiv5Parser {
             }
 
             if (drawLines != null) {
-                drawLines?.add(rawLine)
+                drawLines?.add(line)
                 continue
             }
 
@@ -425,23 +518,32 @@ object Naiv5Parser {
                         }
                     }
 
-                    "base" -> structuredBase.add(rawLine)
+                    "base" -> structuredBase.add(line)
 
                     "character" -> {
-                        val charBullet = charBulletRegex.find(trimmed)
+                        val charBullet = charBulletRegex.matchEntire(trimmed)
                         if (charBullet != null) {
                             val created = MutableCharSection(
                                 index = charBullet.groupValues[1].toIntOrNull() ?: (structuredChars.size + 1),
                                 position = charBullet.groupValues[2].trim(),
                             )
+                            val inlinePrompt = charBullet.groupValues[3].trim()
+                            if (inlinePrompt.isNotEmpty()) {
+                                created.lines.add(line.copy(text = inlinePrompt))
+                            }
                             currentChar = created
                             structuredChars.add(created)
                         } else {
-                            currentChar?.lines?.add(rawLine)
+                            if (currentChar == null) {
+                                val created = MutableCharSection(index = structuredChars.size + 1, position = "")
+                                currentChar = created
+                                structuredChars.add(created)
+                            }
+                            currentChar?.lines?.add(line)
                         }
                     }
 
-                    "uc" -> structuredUc.add(rawLine)
+                    "uc" -> structuredUc.add(line)
 
                     "notes" -> if (note.isBlank()) {
                         note = trimmed.removePrefix("- ").trim()
@@ -451,7 +553,7 @@ object Naiv5Parser {
             }
 
             if (trimmed.startsWith("#")) continue
-            plainLines.add(rawLine)
+            plainLines.add(line)
         }
 
         flushDraw()
@@ -464,14 +566,16 @@ object Naiv5Parser {
                     structuredParams.isNotEmpty()
                 )
         ) {
-            val ucText = structuredUc.joinToString("\n").trim()
+            val ucText = structuredUc.joinToString("\n", transform = SourceLine::text).trim()
+            structuredBase.takeWhile { !textBlockHeaderRegex.matches(it.text.trim()) }.reportPromptLines(onPromptLine)
+            if (ucText != "无需额外补充") structuredUc.reportPromptLines(onPromptLine)
             prompts.add(
                 Naiv5Prompt(
                     params = structuredParams.toMap(),
-                    positive = structuredBase.joinToString("\n").trim(),
+                    positive = structuredBase.joinToString("\n", transform = SourceLine::text).trim(),
                     negative = if (ucText == "无需额外补充") "" else ucText,
                     characters = structuredChars.map { c ->
-                        val parsedChar = parseBotCommandLine(c.lines.joinToString("\n"), stripCommand = false)
+                        val parsedChar = parseBotSource(c.lines, stripCommand = false, onPromptLine)
                         Naiv5Character(
                             index = c.index,
                             position = c.position,
@@ -482,7 +586,7 @@ object Naiv5Parser {
                 ),
             )
         } else if (prompts.isEmpty() && plainLines.isNotEmpty()) {
-            val block = parseDrawBlock(plainLines)
+            val block = parseDrawBlock(plainLines, onPromptLine)
             if (
                 block.positive.isNotBlank() ||
                 block.negative.isNotBlank() ||
@@ -502,6 +606,9 @@ object Naiv5Parser {
             relativePath = relativePath,
             title = title,
             rating = rating,
+            visibility = visibility,
+            search = search,
+            tags = tags,
             note = note,
             prompts = prompts,
             images = images,
@@ -509,70 +616,188 @@ object Naiv5Parser {
         )
     }
 
-    fun parseBotCommandLine(line: String, stripCommand: Boolean = true): Naiv5Prompt {
-        var rest = line.trim()
+    fun parseBotCommandLine(line: String, stripCommand: Boolean = true): Naiv5Prompt =
+        parseBotCommandLine(line, stripCommand, null)
+
+    private fun parseBotCommandLine(
+        line: String,
+        stripCommand: Boolean,
+        onPromptRange: ((Int, Int) -> Unit)?,
+    ): Naiv5Prompt {
+        var rest = line
+        var origIndices = IntArray(line.length) { it }
+
+        fun removeSpan(range: IntRange) {
+            if (range.isEmpty() || range.first < 0 || range.last >= rest.length) return
+            val removeLen = range.last - range.first + 1
+            rest = rest.removeRange(range)
+            val next = IntArray(origIndices.size - removeLen)
+            System.arraycopy(origIndices, 0, next, 0, range.first)
+            System.arraycopy(origIndices, range.last + 1, next, range.first, origIndices.size - range.last - 1)
+            origIndices = next
+        }
+
+        fun reportCurrentRange(start: Int, end: Int) {
+            if (onPromptRange == null || start >= end || origIndices.isEmpty()) return
+            val clampedStart = start.coerceIn(0, origIndices.size)
+            val clampedEnd = end.coerceIn(clampedStart, origIndices.size)
+            if (clampedStart >= clampedEnd) return
+            var runStart = origIndices[clampedStart]
+            var prev = runStart
+            for (i in (clampedStart + 1) until clampedEnd) {
+                val curr = origIndices[i]
+                if (curr != prev + 1) {
+                    onPromptRange(runStart, prev + 1)
+                    runStart = curr
+                }
+                prev = curr
+            }
+            onPromptRange(runStart, prev + 1)
+        }
+
+        fun trimRest() {
+            val lead = rest.indexOfFirst { !it.isWhitespace() }
+            if (lead < 0) {
+                if (rest.isNotEmpty()) removeSpan(0 until rest.length)
+                return
+            }
+            if (lead > 0) removeSpan(0 until lead)
+            val trail = rest.indexOfLast { !it.isWhitespace() }
+            if (trail >= 0 && trail + 1 < rest.length) {
+                removeSpan((trail + 1) until rest.length)
+            }
+        }
+
+        trimRest()
         if (stripCommand) {
-            rest = rest.replaceFirst(drawStart, "").trim()
+            drawStart.find(rest)?.let { removeSpan(it.range) }
+            trimRest()
         }
         val params = linkedMapOf<String, String>()
-        var negative = ""
+        val negatives = mutableListOf<String>()
 
-        for (pat in negPatterns) {
-            val m = pat.find(rest)
-            if (m != null) {
-                negative = m.groupValues[1].trim()
-                rest = (rest.substring(0, m.range.first) + " " + rest.substring(m.range.last + 1)).trim()
-                break
+        while (true) {
+            val m = negQuotedRegex.find(rest) ?: break
+            val group = m.groups[1] ?: m.groups[2]
+            val negVal = group?.value?.trim().orEmpty()
+            if (negVal.isNotEmpty()) {
+                negatives.add(negVal)
             }
+            group?.range?.let { range ->
+                reportCurrentRange(range.first, range.last + 1)
+            }
+            removeSpan(m.range)
         }
-        if (negative.isEmpty()) {
+
+        if (negatives.isEmpty()) {
             val unquoted = negUnquotedRegex.find(rest)
             if (unquoted != null) {
-                negative = unquoted.groupValues[1].trim()
-                rest = rest.substring(0, unquoted.range.first).trim()
+                val negVal = unquoted.groupValues[1].trim()
+                if (negVal.isNotEmpty()) {
+                    negatives.add(negVal)
+                }
+                unquoted.groups[1]?.range?.let { range ->
+                    reportCurrentRange(range.first, range.last + 1)
+                }
+                removeSpan(unquoted.range)
             }
         }
+        trimRest()
 
         var matched = true
         while (matched) {
             matched = false
             val flagVal = flagValRegex.find(rest)
             if (flagVal != null) {
-                val key = flagVal.groupValues[1].lowercase().replace("-", "_")
-                params[key] = flagVal.groupValues[2]
-                rest = rest.substring(flagVal.range.last + 1)
+                val rawKey = flagVal.groupValues[1].ifEmpty { flagVal.groupValues[2] }
+                val key = rawKey.lowercase().replace("-", "_")
+                params[key] = flagVal.groupValues[3]
+                removeSpan(flagVal.range)
                 matched = true
                 continue
             }
             val boolFlag = boolFlagRegex.find(rest)
             if (boolFlag != null) {
                 params["no_ref"] = "true"
-                rest = rest.substring(boolFlag.range.last + 1)
+                removeSpan(boolFlag.range)
                 matched = true
             }
         }
 
+        trimRest()
+        reportCurrentRange(0, textBlockStart.find(rest)?.range?.first ?: rest.length)
         return Naiv5Prompt(
             params = params,
-            positive = rest.trim(),
-            negative = negative,
+            positive = rest,
+            negative = negatives.joinToString(", "),
         )
     }
 
-    private fun parseDrawBlock(lines: List<String>): Naiv5Prompt {
-        val base = mutableListOf<String>()
-        val characters = mutableListOf<Pair<Int, MutableList<String>>>()
-        val description = mutableListOf<String>()
-        val negative = mutableListOf<String>()
-        var target: MutableList<String> = base
+    private fun parseBotSource(
+        lines: List<SourceLine>,
+        stripCommand: Boolean,
+        onPromptLine: ((Int, String) -> Unit)?,
+    ): Naiv5Prompt {
+        val source = lines.joinToString("\n", transform = SourceLine::text)
+        if (onPromptLine == null) return parseBotCommandLine(source, stripCommand)
 
+        val ranges = mutableListOf<IntRange>()
+        val prompt = parseBotCommandLine(source, stripCommand) { start, end ->
+            if (start < end) ranges.add(start until end)
+        }
+        ranges.sortBy(IntRange::first)
+        var offset = 0
+        var rangeIndex = 0
         for (line in lines) {
-            val trimmed = line.trim()
+            val end = offset + line.text.length
+            while (rangeIndex < ranges.size) {
+                val range = ranges[rangeIndex]
+                if (range.first >= end) break
+                val start = maxOf(offset, range.first)
+                val stop = minOf(end, range.last + 1)
+                if (start < stop) line.reportPrompt(line.text.substring(start - offset, stop - offset), onPromptLine)
+                if (range.last >= end) break
+                rangeIndex++
+            }
+            offset = end + 1
+        }
+        return prompt
+    }
+
+    private fun parseDrawBlock(
+        lines: List<SourceLine>,
+        onPromptLine: ((Int, String) -> Unit)?,
+    ): Naiv5Prompt {
+        val base = mutableListOf<SourceLine>()
+        val characters = mutableListOf<Pair<Int, MutableList<SourceLine>>>()
+        val description = mutableListOf<SourceLine>()
+        val negative = mutableListOf<SourceLine>()
+        var target = base
+
+        for (rawLine in lines) {
+            var line = rawLine
+            var trimmed = line.text.trim()
+            val prefixSplit = drawCommandPrefixRegex.matchEntire(trimmed)
+            if (prefixSplit != null) {
+                val remainder = prefixSplit.groupValues[2].trim()
+                if (polarityLine.matches(remainder) || promptField.matches(remainder) || textBlockHeaderRegex.matches(remainder)) {
+                    base.add(line.copy(text = prefixSplit.groupValues[1].trim()))
+                    line = line.copy(text = remainder)
+                    trimmed = remainder
+                }
+            }
+
+            if (textBlockHeaderRegex.matches(trimmed)) {
+                target = base
+                target.add(line)
+                continue
+            }
+
             val polarity = polarityLine.matchEntire(trimmed)
             if (polarity != null) {
                 val label = polarity.groupValues[1].lowercase()
                 target = if (label.startsWith("positive") || label.startsWith("正向")) base else negative
-                target.add(polarity.groupValues[2])
+                target.add(line.copy(text = polarity.groupValues[2]))
                 continue
             }
             val field = promptField.matchEntire(trimmed)
@@ -588,36 +813,110 @@ object Naiv5Parser {
                 continue
             }
             val key = field.groupValues[1]
-            if (key.equals("Description", ignoreCase = true) || key == "描述") {
-                if (description.isNotEmpty()) description.add("")
+            val content = field.groupValues[5]
+            if (key.startsWith("Description", ignoreCase = true) || key.endsWith("描述")) {
+                if (description.isNotEmpty()) description.add(line.copy(text = ""))
                 target = description
+                target.add(line.copy(text = content.trimStart(' ', '\t', ',', '，')))
             } else {
-                val list = mutableListOf<String>()
+                val list = mutableListOf<SourceLine>()
                 val idx = field.groupValues[2].toIntOrNull()
                     ?: field.groupValues[3].toIntOrNull()
+                    ?: field.groupValues[4].toIntOrNull()
                     ?: (characters.size + 1)
                 characters.add(idx to list)
                 target = list
+                target.add(line.copy(text = content))
             }
-            target.add(field.groupValues[4])
         }
 
-        val prompt = parseBotCommandLine(base.joinToString("\n"))
-        val mergedNegative = joinPromptParts(prompt.negative, negative.joinToString("\n"))
+        val prompt = parseBotSource(base, stripCommand = true, onPromptLine)
+        negative.reportPromptLines(onPromptLine)
+        val parsedDesc = parseBotSource(description, stripCommand = false, onPromptLine)
+        val mergedNegative = joinPromptParts(
+            prompt.negative,
+            negative.joinToString("\n", transform = SourceLine::text),
+            parsedDesc.negative,
+        )
         val parsedChars = characters.map { (idx, charLines) ->
-            val c = parseBotCommandLine(charLines.joinToString("\n"), stripCommand = false)
+            val c = parseBotSource(charLines, stripCommand = false, onPromptLine)
             Naiv5Character(index = idx, prompt = c.positive, negative = c.negative)
+        }.toMutableList()
+
+        var finalPositive = prompt.positive
+        if (finalPositive.matches(Regex("""^\d+$""")) && parsedChars.isNotEmpty()) {
+            val firstChar = parsedChars[0]
+            if (firstChar.prompt.startsWith("characters", ignoreCase = true) ||
+                firstChar.prompt.startsWith("character", ignoreCase = true)
+            ) {
+                parsedChars[0] = firstChar.copy(prompt = "$finalPositive ${firstChar.prompt}")
+            }
+            finalPositive = ""
         }
+
         return prompt.copy(
+            positive = finalPositive,
             negative = mergedNegative,
             characters = parsedChars,
-            description = description.joinToString("\n").trim(),
+            description = parsedDesc.positive.trim(),
         )
+    }
+
+    internal fun splitMainAndTextBlock(text: String): Pair<String, String> {
+        if (text.isBlank()) return "" to ""
+        val mainLines = mutableListOf<String>()
+        val textLines = mutableListOf<String>()
+        var inText = false
+        var hasTextContent = false
+        var pendingBlankInText = false
+
+        for (rawLine in text.split(Regex("""\r?\n"""))) {
+            val trimmed = rawLine.trim()
+            if (!inText) {
+                val match = textBlockHeaderRegex.matchEntire(trimmed)
+                if (match != null) {
+                    inText = true
+                    val inlineText = match.groupValues[1].trim()
+                    if (inlineText.isNotEmpty()) {
+                        textLines.add("Text: $inlineText")
+                        hasTextContent = true
+                    } else {
+                        textLines.add("Text:")
+                    }
+                } else if (trimmed.isNotEmpty()) {
+                    mainLines.add(trimmed)
+                }
+            } else {
+                if (trimmed.isEmpty()) {
+                    if (hasTextContent) {
+                        pendingBlankInText = true
+                    }
+                } else {
+                    if (pendingBlankInText) {
+                        textLines.add("")
+                        pendingBlankInText = false
+                    }
+                    val match = textBlockHeaderRegex.matchEntire(trimmed)
+                    if (match != null) {
+                        val inlineText = match.groupValues[1].trim()
+                        textLines.add(if (inlineText.isNotEmpty()) "Text: $inlineText" else "Text:")
+                    } else {
+                        textLines.add(trimmed)
+                    }
+                    hasTextContent = true
+                }
+            }
+        }
+        return mainLines.joinToString("\n").trim() to textLines.joinToString("\n").trim()
     }
 
     fun mergePromptSections(prompt: Naiv5Prompt?): Pair<String, String> {
         if (prompt == null) return "" to ""
-        val positive = joinPromptParts(prompt.positive, *prompt.characters.map { it.prompt }.toTypedArray())
+        val (baseMain, baseText) = splitMainAndTextBlock(prompt.positive)
+        val charParts = prompt.characters.map { splitMainAndTextBlock(it.prompt) }
+        val mainPositive = joinPromptParts(baseMain, *charParts.map { it.first }.toTypedArray())
+        val textPositive = joinPromptParts(baseText, *charParts.map { it.second }.toTypedArray())
+        val positive = joinPromptParts(mainPositive, textPositive)
         val negative = joinPromptParts(prompt.negative, *prompt.characters.map { it.negative }.toTypedArray())
         return positive to negative
     }
@@ -630,9 +929,14 @@ object Naiv5Parser {
         p["size"]?.takeIf { it.isNotBlank() }?.let { flags.add("--size ${it.substringBefore('(').trim()}") }
         p["scale"]?.takeIf { it.isNotBlank() }?.let { flags.add("--scale $it") }
         p["cfg_rescale"]?.takeIf { it.isNotBlank() }?.let { flags.add("--cfg-rescale $it") }
+        p["s"]?.takeIf { it.isNotBlank() }?.let { flags.add("-s $it") }
         if (p["no_ref"] == "true") flags.add("--no-ref")
         val (positive, negative) = mergePromptSections(prompt)
-        val pos = positive.replace(Regex("""\s+"""), " ").trim()
+        val (posMain, posText) = splitMainAndTextBlock(positive)
+        val (descMain, descText) = splitMainAndTextBlock(prompt.description)
+        val mainFlat = joinPromptParts(posMain, descMain).replace(Regex("""\s+"""), " ").trim()
+        val textBlock = joinPromptParts(posText, descText)
+        val pos = listOf(mainFlat, textBlock).filter { it.isNotEmpty() }.joinToString("\n")
         val neg = if (negative.isNotBlank()) {
             val cleanNeg = negative.replace(Regex("""\s+"""), " ").replace("\"", "\\\"").trim()
             """ -n "$cleanNeg""""
@@ -640,7 +944,11 @@ object Naiv5Parser {
             ""
         }
         val flagStr = if (flags.isNotEmpty()) " ${flags.joinToString(" ")}" else ""
-        val posStr = if (pos.isNotEmpty()) " $pos" else ""
+        val posStr = when {
+            pos.isEmpty() -> ""
+            mainFlat.isEmpty() && textBlock.isNotEmpty() -> "\n$pos"
+            else -> " $pos"
+        }
         return "${prefix.trim().ifBlank { "novelaiv5" }} draw$flagStr$posStr$neg"
     }
 
@@ -738,14 +1046,24 @@ object Naiv5Parser {
     fun isLikelyPromptText(text: String): Boolean {
         val sample = text.take(4096)
         return Regex(
-            """(?:^@rating\s*[:：]|^novelaiv5\b|^draw\b|^\[(settings|base|uc|character)\]|^#{1,4}\s+(Base Prompt|Undesired Content)|\bartist:[a-zA-Z0-9_.-]+|\d+(?:\.\d+)?::[^:\n]+::)""",
+            """(?:^@(?:rating|visibility|search|tags|title)\s*[:：]|^novelaiv5\b|^draw\b|^\[(settings|base|uc|character)\]|^#{1,4}\s+(Base Prompt|Undesired Content)|\bartist:[a-zA-Z0-9_.-]+|\d+(?:\.\d+)?::[^:\n]+::)""",
             setOf(RegexOption.MULTILINE, RegexOption.IGNORE_CASE),
         ).containsMatchIn(sample)
+    }
+
+    private data class SourceLine(val index: Int, val text: String) {
+        fun reportPrompt(fragment: String, report: (Int, String) -> Unit) {
+            fragment.trim().takeIf(String::isNotEmpty)?.let { report(index, it) }
+        }
+    }
+
+    private fun List<SourceLine>.reportPromptLines(report: ((Int, String) -> Unit)?) {
+        if (report != null) for (line in this) line.reportPrompt(line.text, report)
     }
 
     private class MutableCharSection(
         val index: Int,
         val position: String,
-        val lines: MutableList<String> = mutableListOf(),
+        val lines: MutableList<SourceLine> = mutableListOf(),
     )
 }

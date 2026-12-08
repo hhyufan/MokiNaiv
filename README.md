@@ -50,9 +50,22 @@ MokiNaiv 与 MokiDown 共享同一套内容组织方式：
 
 * **沉浸式图片幻灯片**：全屏 `HorizontalPager`、双指缩放、双击复位、自动播放、屏幕常亮和底部缩略图胶片条。
 * **薄涂提示词查看**：完整还原 MokiDown NovelAI V5 插件的 6 类语法染色与图例，支持一键复制正向、负向和 `novelaiv5 draw` 指令。
+* **逐行提示词翻译**：新建和编辑时自动显示中英对照。默认使用免费的 Google Translate，下载中英模型后可在设备端翻译，也可使用自定义兼容接口。[Google 设备端翻译说明](https://developers.google.com/ml-kit/language/translation)
 * **批量图库导入**：支持 `.zip`、`.naiv5`、常见图片格式和文件夹导入，兼容 UTF-8 与 Windows GBK 压缩包，自动解析相对路径图片和 NovelAI PNG 元数据。
 * **年龄分级过滤**：支持五级上限切换，以及 `R-18*` / `R-18**` 等强制可见语法；分类结果与 MokiDown 插件语义对齐。R-18 / R-18G 只能靠调高分级上限或 `R-18**` 放行，被屏蔽时不提供「临时查看此图」。
 * **原生 Android 体验**：Jetpack Compose + Material 3，适配横竖屏和 Edge-to-Edge。
+
+## .naiv5 可见性与搜索
+
+```text
+@visibility: search-only
+@search: tags, title, note
+@tags: 猫咪, 夜景
+```
+
+* `@visibility` 默认是 `always`。`search-only` 只在搜索命中时显示，`hidden` 会从浏览和搜索结果中隐藏文档。
+* `@search` 支持组合 `tags`、`filename`、`title`、`prompt`、`note`。`all` 默认允许全部字段，`none` 排除所有搜索结果。
+* `@tags` 支持中英文逗号，可分多行填写。解析时会合并并去重。
 
 ## 界面截图
 

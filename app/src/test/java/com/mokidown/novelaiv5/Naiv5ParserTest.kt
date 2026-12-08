@@ -2,8 +2,13 @@ package com.mokidown.novelaiv5
 
 import androidx.compose.ui.graphics.Color
 import com.mokidown.novelaiv5.model.AppSettings
+import com.mokidown.novelaiv5.model.DocumentVisibility
 import com.mokidown.novelaiv5.model.FileRating
+import com.mokidown.novelaiv5.model.NewDocumentDraft
 import com.mokidown.novelaiv5.model.RatingLevel
+import com.mokidown.novelaiv5.model.SearchField
+import com.mokidown.novelaiv5.model.SearchMode
+import com.mokidown.novelaiv5.model.SearchPolicy
 import com.mokidown.novelaiv5.model.ThemeMode
 import com.mokidown.novelaiv5.parser.DyeKind
 import com.mokidown.novelaiv5.parser.Naiv5Parser
@@ -228,5 +233,97 @@ class Naiv5ParserTest {
         assertEquals(Color(0xFFDC2626), spanColorAt("-n", light))
         assertEquals(Color(0xFFC2410C), spanColorAt("R-12", light))
         assertEquals(Color(0xFF94A3B8), spanColorAt("./assets/cover.png", dark))
+    }
+
+    @Test
+    fun parsesVisibilitySearchAndTagsDirectives() {
+        val defaultDoc = Naiv5Parser.parseDocument(
+            fileName = "default.naiv5",
+            text = "novelaiv5 draw 1girl",
+        )
+        assertEquals(DocumentVisibility.ALWAYS, defaultDoc.visibility)
+        assertEquals(SearchMode.ALL, defaultDoc.search.mode)
+        assertTrue(defaultDoc.tags.isEmpty())
+
+        val doc = Naiv5Parser.parseDocument(
+            fileName = "cat.naiv5",
+            text = """
+                @title: 伏床猫咪
+                @rating: R-12
+                @visibility: search-only
+                @search: tags, title, prompt
+                @tags: 猫咪, 足控，伏床
+                @tags: 猫咪, 白丝
+                @note: 趴在床上
+
+                novelaiv5 draw 1girl, cat
+            """.trimIndent(),
+        )
+        assertEquals(DocumentVisibility.SEARCH_ONLY, doc.visibility)
+        assertEquals(SearchMode.CUSTOM, doc.search.mode)
+        assertEquals(setOf(SearchField.TAGS, SearchField.TITLE, SearchField.PROMPT), doc.search.fields)
+        assertEquals(listOf("猫咪", "足控", "伏床", "白丝"), doc.tags)
+        assertEquals(1, doc.prompts.size)
+        assertFalse(doc.prompts.first().positive.contains("@visibility"))
+        assertFalse(doc.prompts.first().positive.contains("@search"))
+        assertFalse(doc.prompts.first().positive.contains("@tags"))
+
+        val hiddenNone = Naiv5Parser.parseDocument(
+            fileName = "secret.naiv5",
+            text = """
+                @visibility: hidden
+                @search: none
+                novelaiv5 draw secret
+            """.trimIndent(),
+        )
+        assertEquals(DocumentVisibility.HIDDEN, hiddenNone.visibility)
+        assertEquals(SearchMode.NONE, hiddenNone.search.mode)
+        assertTrue(hiddenNone.search.fields.isEmpty())
+
+        val exported = Naiv5Parser.buildExportSource(doc, emptyList())
+        val roundTrip = Naiv5Parser.parseDocument(exported, "cat.naiv5")
+        assertEquals(DocumentVisibility.SEARCH_ONLY, roundTrip.visibility)
+        assertEquals(doc.search, roundTrip.search)
+        assertEquals(doc.tags, roundTrip.tags)
+
+        val built = Naiv5Parser.buildDocumentSource(
+            NewDocumentDraft(
+                title = "草稿",
+                botSource = "novelaiv5 draw 1girl",
+                rating = RatingLevel.R_15,
+                note = "测试",
+                tags = listOf("猫咪", "伏床"),
+                visibility = DocumentVisibility.HIDDEN,
+                search = SearchPolicy(SearchMode.CUSTOM, setOf(SearchField.TAGS, SearchField.NOTE)),
+            ),
+            emptyList(),
+        )
+        val builtParsed = Naiv5Parser.parseDocument(built, "draft.naiv5")
+        assertEquals(DocumentVisibility.HIDDEN, builtParsed.visibility)
+        assertEquals(setOf(SearchField.TAGS, SearchField.NOTE), builtParsed.search.fields)
+        assertEquals(listOf("猫咪", "伏床"), builtParsed.tags)
+    }
+
+    @Test
+    fun highlightsVisibilitySearchAndTagsDirectives() {
+        val sample = """
+            @visibility: search-only
+            @search: tags, filename, title, prompt, note
+            @tags: 猫咪, 足控, 伏床
+        """.trimIndent()
+        val annotated = Naiv5SyntaxHighlighter.highlight(sample, isDark = false)
+        assertEquals(sample, annotated.text)
+
+        fun spanColorAt(target: String): Color? {
+            val idx = annotated.text.indexOf(target)
+            assertTrue("Missing $target", idx >= 0)
+            return annotated.spanStyles.firstOrNull { idx in it.start until it.end }?.item?.color
+        }
+
+        assertEquals(Color(0xFF7C3AED), spanColorAt("@visibility:"))
+        assertEquals(Color(0xFF0F766E), spanColorAt("search-only"))
+        assertEquals(Color(0xFF0F766E), spanColorAt("filename"))
+        assertEquals(Color(0xFF0284C7), spanColorAt("猫咪"))
+        assertEquals(Color(0xFF0284C7), spanColorAt("伏床"))
     }
 }

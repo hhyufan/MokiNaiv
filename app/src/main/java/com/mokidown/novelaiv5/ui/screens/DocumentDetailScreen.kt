@@ -55,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,16 +70,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.mokidown.novelaiv5.model.AppSettings
+import com.mokidown.novelaiv5.model.DocumentVisibility
 import com.mokidown.novelaiv5.model.FileRating
 import com.mokidown.novelaiv5.model.Naiv5Document
 import com.mokidown.novelaiv5.model.RatingLevel
+import com.mokidown.novelaiv5.model.SearchMode
 import com.mokidown.novelaiv5.parser.Naiv5Parser
 import com.mokidown.novelaiv5.parser.PromptTokenizer
+import com.mokidown.novelaiv5.parser.PromptBilingual
 import com.mokidown.novelaiv5.ui.components.CopyablePromptBlock
 import com.mokidown.novelaiv5.ui.components.DeleteFilesDialog
 import com.mokidown.novelaiv5.ui.components.DyeLegendRow
 import com.mokidown.novelaiv5.ui.components.FileRatingPickerButton
 import com.mokidown.novelaiv5.ui.components.Naiv5SourceEditorDialog
+import com.mokidown.novelaiv5.ui.components.PromptWorkbench
 import com.mokidown.novelaiv5.ui.components.RatingPickerButton
 import com.mokidown.novelaiv5.ui.components.resolveCoilModel
 import com.mokidown.novelaiv5.ui.theme.PromptMonoFont
@@ -115,7 +120,10 @@ fun DocumentDetailScreen(
         return
     }
 
-    var showRawSource by remember { mutableStateOf(false) }
+    var showRawSource by rememberSaveable(document.id) { mutableStateOf(false) }
+    var showComparison by rememberSaveable(document.id) {
+        mutableStateOf(document.prompts.any(PromptBilingual::containsChinese))
+    }
     var editingNote by remember { mutableStateOf(false) }
     var showDocumentMenu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -373,12 +381,82 @@ fun DocumentDetailScreen(
                 }
             }
 
+            if (document.tags.isNotEmpty() ||
+                document.visibility != DocumentVisibility.ALWAYS ||
+                document.search.mode != SearchMode.ALL
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (document.visibility != DocumentVisibility.ALWAYS) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = colors.surfaceContainerLow,
+                            border = BorderStroke(1.dp, colors.outlineVariant),
+                        ) {
+                            Text(
+                                text = "可见性: ${document.visibility.label}",
+                                fontSize = 11.5.sp,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                    if (document.search.mode != SearchMode.ALL) {
+                        val searchLabel = if (document.search.mode == SearchMode.NONE) {
+                            "禁止搜索"
+                        } else {
+                            document.search.displayText
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = colors.surfaceContainerLow,
+                            border = BorderStroke(1.dp, colors.outlineVariant),
+                        ) {
+                            Text(
+                                text = "检索: $searchLabel",
+                                fontSize = 11.5.sp,
+                                fontFamily = PromptMonoFont,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                    document.tags.forEach { tag ->
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = colors.primaryContainer.copy(alpha = 0.6f),
+                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.25f)),
+                        ) {
+                            Text(
+                                text = "#$tag",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
             if (usedKinds.isNotEmpty()) {
                 DyeLegendRow(usedKinds = usedKinds)
             }
 
+            if (document.prompts.isNotEmpty()) {
+                TextButton(onClick = { showComparison = !showComparison }) {
+                    Text(if (showComparison) "返回提示词预览" else "英汉对照与 Bot 指令")
+                }
+            }
+            if (showComparison) {
+                PromptWorkbench(prompts = document.prompts, onCopied = onCopied)
+            }
+
             // Prompt Sections
             document.prompts.forEachIndexed { idx, prompt ->
+                if (showComparison) return@forEachIndexed
                 if (document.prompts.size > 1) {
                     Text(
                         text = "提示词 #${idx + 1}",
@@ -450,7 +528,7 @@ fun DocumentDetailScreen(
                     )
                 }
                 val cmd = Naiv5Parser.buildDrawCommand(prompt)
-                if (cmd.isNotBlank()) {
+                if (cmd.isNotBlank() && !PromptBilingual.containsChinese(prompt)) {
                     CopyablePromptBlock(
                         title = "Bot 绘图指令",
                         text = cmd,
@@ -574,7 +652,7 @@ fun DocumentDetailScreen(
                 showRawSource = false
                 onSaveRawSource(nextContent)
             },
-            onCopied = { onCopied("源码") },
+            onCopied = onCopied,
             onDismiss = { showRawSource = false },
         )
     }

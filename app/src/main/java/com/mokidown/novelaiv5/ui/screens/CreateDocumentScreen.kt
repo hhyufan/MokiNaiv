@@ -65,6 +65,9 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.mokidown.novelaiv5.model.NewDocumentDraft
 import com.mokidown.novelaiv5.model.RatingLevel
+import com.mokidown.novelaiv5.parser.Naiv5Parser
+import com.mokidown.novelaiv5.ui.components.InlinePromptActions
+import com.mokidown.novelaiv5.ui.components.rememberInlinePromptEditor
 import com.mokidown.novelaiv5.ui.theme.PromptMonoFont
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -74,9 +77,12 @@ fun CreateDocumentScreen(
     error: String?,
     onBack: () -> Unit,
     onSave: (NewDocumentDraft, List<Uri>) -> Unit,
+    onCopied: (String) -> Unit,
 ) {
     var title by rememberSaveable { mutableStateOf("") }
     var botSource by rememberSaveable { mutableStateOf("") }
+    val editor = rememberInlinePromptEditor(botSource)
+    var tagsText by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
     var rating by rememberSaveable { mutableStateOf(RatingLevel.G) }
     var imageUris by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -145,19 +151,21 @@ fun CreateDocumentScreen(
                 value = botSource,
                 onValueChange = { botSource = it },
                 label = { Text("Bot 源码") },
-                placeholder = { Text("粘贴 novelaiv5 draw 指令或提示词") },
+                placeholder = { Text("逐行输入中文或英文，也可粘贴 Bot 指令") },
                 textStyle = TextStyle(
                     fontFamily = PromptMonoFont,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
                 ),
                 minLines = 4,
-                maxLines = 8,
+                maxLines = 12,
                 enabled = !isSaving,
+                visualTransformation = editor.visualTransformation,
                 shape = RoundedCornerShape(12.dp),
                 colors = textFieldColors,
                 modifier = Modifier.fillMaxWidth(),
             )
+            InlinePromptActions(editor, onCopied, enabled = !isSaving)
             Box {
                 OutlinedButton(
                     enabled = !isSaving,
@@ -232,6 +240,17 @@ fun CreateDocumentScreen(
                     }
                 }
             }
+            OutlinedTextField(
+                value = tagsText,
+                onValueChange = { tagsText = it },
+                label = { Text("标签（可选，逗号分隔）") },
+                placeholder = { Text("猫咪, 足控, 伏床") },
+                singleLine = true,
+                enabled = !isSaving,
+                shape = RoundedCornerShape(12.dp),
+                colors = textFieldColors,
+                modifier = Modifier.fillMaxWidth(),
+            )
             OutlinedTextField(
                 value = note,
                 onValueChange = { note = it },
@@ -330,7 +349,16 @@ fun CreateDocumentScreen(
             Button(
                 onClick = {
                     focusManager.clearFocus()
-                    onSave(NewDocumentDraft(title, botSource, rating, note), imageUris.map(Uri::parse))
+                    onSave(
+                        NewDocumentDraft(
+                            title = title,
+                            botSource = botSource,
+                            rating = rating,
+                            note = note,
+                            tags = Naiv5Parser.parseTags(tagsText),
+                        ),
+                        imageUris.map(Uri::parse),
+                    )
                 },
                 enabled = !isSaving && title.isNotBlank() && (botSource.isNotBlank() || imageUris.isNotEmpty()),
                 shape = RoundedCornerShape(12.dp),

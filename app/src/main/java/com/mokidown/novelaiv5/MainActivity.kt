@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +26,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.mokidown.novelaiv5.model.LibrarySelection
+import com.mokidown.novelaiv5.ui.components.LocalPromptTranslations
 import com.mokidown.novelaiv5.ui.components.MokiToast
 import com.mokidown.novelaiv5.ui.screens.CreateDocumentScreen
 import com.mokidown.novelaiv5.ui.screens.DocumentDetailScreen
@@ -46,8 +48,12 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-            NovelAiV5Theme(themeMode = uiState.settings.themeMode) {
-                NovelAiV5App(viewModel = viewModel)
+            val translations = (application as NovelAiV5Application).promptTranslations
+            LaunchedEffect(translations) { translations.load() }
+            CompositionLocalProvider(LocalPromptTranslations provides translations) {
+                NovelAiV5Theme(themeMode = uiState.settings.themeMode) {
+                    NovelAiV5App(viewModel = viewModel)
+                }
             }
         }
     }
@@ -199,6 +205,7 @@ private fun NovelAiV5App(viewModel: MainViewModel) {
                 error = uiState.creationError,
                 onBack = { navController.popBackStack() },
                 onSave = viewModel::createDocument,
+                onCopied = viewModel::showCopied,
             )
         }
 

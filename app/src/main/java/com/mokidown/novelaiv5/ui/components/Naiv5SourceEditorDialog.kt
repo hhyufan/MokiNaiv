@@ -48,6 +48,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,10 +66,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -78,7 +76,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
-import com.mokidown.novelaiv5.parser.Naiv5SyntaxHighlighter
 import com.mokidown.novelaiv5.ui.theme.LocalAppDarkTheme
 import com.mokidown.novelaiv5.ui.theme.PromptMonoFont
 import kotlinx.coroutines.delay
@@ -89,7 +86,7 @@ fun Naiv5SourceEditorDialog(
     fileName: String,
     initialContent: String,
     onSave: (String) -> Unit,
-    onCopied: () -> Unit,
+    onCopied: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -98,7 +95,11 @@ fun Naiv5SourceEditorDialog(
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
 
-    var fieldValue by remember(initialContent) { mutableStateOf(TextFieldValue(initialContent)) }
+    var fieldValue by rememberSaveable(initialContent, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(initialContent))
+    }
+    val source = fieldValue.text
+    val editor = rememberInlinePromptEditor(source)
     var wordWrap by remember { mutableStateOf(true) }
     var copied by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
@@ -128,20 +129,15 @@ fun Naiv5SourceEditorDialog(
     }
     val activeColumn = (cursorOffset - lineStartOffsets[activeLineIndex] + 1).coerceAtLeast(1)
 
-    val visualTransformation = remember(isDark) {
-        var cachedRaw: String? = null
-        var cachedAnnotated: AnnotatedString? = null
-        VisualTransformation { raw ->
-            val annotated = if (cachedRaw == raw.text && cachedAnnotated != null) {
-                cachedAnnotated!!
-            } else {
-                Naiv5SyntaxHighlighter.highlight(raw.text, isDark).also {
-                    cachedRaw = raw.text
-                    cachedAnnotated = it
-                }
-            }
-            TransformedText(annotated, OffsetMapping.Identity)
-        }
+    val measuredLayout = layoutResult?.takeIf { it.layoutInput.text.text == editor.display.text.text }
+
+    fun displayedLineStart(index: Int): Int =
+        editor.display.offsetMapping.originalToTransformed(lineStartOffsets[index])
+
+    fun displayedLineEnd(index: Int): Int {
+        val end = if (index == lineStartOffsets.lastIndex) source.length else lineStartOffsets[index + 1] - 1
+        val contentEnd = if (end > lineStartOffsets[index] && source[end - 1] == '\r') end - 1 else end
+        return editor.display.offsetMapping.originalToTransformed(contentEnd)
     }
 
     LaunchedEffect(copied) {
@@ -252,7 +248,7 @@ fun Naiv5SourceEditorDialog(
                             clipboard.setText(AnnotatedString(fieldValue.text))
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             copied = true
-                            onCopied()
+                            onCopied("源码")
                         },
                     ) {
                         PromptCopyIcon(
@@ -305,17 +301,10 @@ fun Naiv5SourceEditorDialog(
                         .background(colors.surfaceContainerLow)
                         .padding(top = 12.dp, bottom = 28.dp, start = 4.dp, end = 8.dp),
                 ) {
-                    val measured = layoutResult
+                    val measured = measuredLayout
                     if (measured != null) {
-                        val maxTextLen = measured.layoutInput.text.length
-                        val activeRangeStart = lineStartOffsets[activeLineIndex].coerceIn(0, maxTextLen)
-                        val activeRangeEnd = if (activeLineIndex + 1 < lineStartOffsets.size) {
-                            (lineStartOffsets[activeLineIndex + 1] - 1).coerceIn(activeRangeStart, maxTextLen)
-                        } else {
-                            maxTextLen
-                        }
-                        val activeVisStart = measured.getLineForOffset(activeRangeStart)
-                        val activeVisEnd = measured.getLineForOffset(activeRangeEnd)
+                        val activeVisStart = measured.getLineForOffset(displayedLineStart(activeLineIndex))
+                        val activeVisEnd = measured.getLineForOffset(displayedLineEnd(activeLineIndex))
                         val bandTop = measured.getLineTop(activeVisStart)
                         val bandBottom = measured.getLineBottom(activeVisEnd)
                         val bandHeightDp = with(density) { (bandBottom - bandTop).toDp() }
@@ -329,7 +318,7 @@ fun Naiv5SourceEditorDialog(
                         )
 
                         for (i in 0 until lineCount) {
-                            val offset = lineStartOffsets[i].coerceIn(0, maxTextLen)
+                            val offset = displayedLineStart(i)
                             val visualLine = measured.getLineForOffset(offset)
                             val topPx = measured.getLineTop(visualLine)
                             val lineHeightDp = with(density) {
@@ -418,19 +407,14 @@ fun Naiv5SourceEditorDialog(
                                 color = colors.onSurface,
                             ),
                             cursorBrush = SolidColor(colors.primary),
-                            visualTransformation = visualTransformation,
+                            visualTransformation = editor.visualTransformation,
                             onTextLayout = { layoutResult = it },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .drawBehind {
-                                    val measured = layoutResult ?: return@drawBehind
-                                    val maxTextLen = measured.layoutInput.text.length
-                                    val startOff = lineStartOffsets[activeLineIndex].coerceIn(0, maxTextLen)
-                                    val endOff = if (activeLineIndex + 1 < lineStartOffsets.size) {
-                                        (lineStartOffsets[activeLineIndex + 1] - 1).coerceIn(startOff, maxTextLen)
-                                    } else {
-                                        maxTextLen
-                                    }
+                                    val measured = measuredLayout ?: return@drawBehind
+                                    val startOff = displayedLineStart(activeLineIndex)
+                                    val endOff = displayedLineEnd(activeLineIndex)
                                     val visStart = measured.getLineForOffset(startOff)
                                     val visEnd = measured.getLineForOffset(endOff)
                                     val top = measured.getLineTop(visStart)
@@ -448,6 +432,7 @@ fun Naiv5SourceEditorDialog(
 
             // 3. Bottom IDE Status Strip
             HorizontalDivider(color = colors.outlineVariant)
+            InlinePromptActions(editor, onCopied, modifier = Modifier.padding(horizontal = 12.dp))
             Surface(
                 color = colors.surfaceContainerLow,
                 modifier = Modifier.fillMaxWidth(),

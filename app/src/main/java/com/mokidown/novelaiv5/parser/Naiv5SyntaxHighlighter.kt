@@ -15,6 +15,9 @@ object Naiv5SyntaxHighlighter {
     private enum class State {
         ROOT,
         DIRECTIVE_VALUE,
+        VISIBILITY_VALUE,
+        SEARCH_VALUE,
+        TAGS_VALUE,
         SETTING_LINE,
         IMAGE_ALT,
         IMAGE_DEST,
@@ -39,7 +42,9 @@ object Naiv5SyntaxHighlighter {
         "naiv5.negFlag" to TokenStyleSpec(0xFFDC2626, 0xFFF87171, bold = true),
         "naiv5.note" to TokenStyleSpec(0xFF0369A1, 0xFF38BDF8, italic = true),
         "naiv5.directive" to TokenStyleSpec(0xFF7C3AED, 0xFFC084FC, bold = true),
+        "naiv5.directiveKeyword" to TokenStyleSpec(0xFF0F766E, 0xFF2DD4BF, bold = true),
         "naiv5.directiveVal" to TokenStyleSpec(0xFF4338CA, 0xFFA5B4FC),
+        "naiv5.tag" to TokenStyleSpec(0xFF0284C7, 0xFF38BDF8),
         "naiv5.section" to TokenStyleSpec(0xFF1D4ED8, 0xFF60A5FA, bold = true),
         "naiv5.settingKey" to TokenStyleSpec(0xFF0F766E, 0xFF2DD4BF),
         "naiv5.settingVal" to TokenStyleSpec(0xFFB45309, 0xFFFBBF24, bold = true),
@@ -79,6 +84,9 @@ object Naiv5SyntaxHighlighter {
 
     // Root line-start rules
     private val noteRule = Regex("""^@note\s*[:：].*$""")
+    private val visibilityDirectiveRule = Regex("""^@visibility\s*[:：]""", RegexOption.IGNORE_CASE)
+    private val searchDirectiveRule = Regex("""^@search\s*[:：]""", RegexOption.IGNORE_CASE)
+    private val tagsDirectiveRule = Regex("""^@tags\s*[:：]""", RegexOption.IGNORE_CASE)
     private val directiveRule = Regex("""^@[a-zA-Z0-9_-]+\s*[:：]""")
     private val mdHeadingRule = Regex("""^#{1,6}\s+.*$""")
     private val commentRule = Regex("""^\s*#.*$""")
@@ -92,9 +100,11 @@ object Naiv5SyntaxHighlighter {
     private val drawCmdRule = Regex("""^\s*draw\b""", RegexOption.IGNORE_CASE)
     private val settingKeyRule = Regex("""^[a-z_][a-z0-9_]*(?=\s*=)""")
 
-    // directiveValue
+    // directiveValue / visibilityValue / searchValue / tagsValue
     private val directiveRatingRule = Regex("""\b(?:R-18G|R-18|R-15|R-12|G)\b(?:\*{1,2}(?!\*))?""", RegexOption.IGNORE_CASE)
-    private val directiveValRule = Regex("""[^,\s]+""")
+    private val visibilityKeywordRule = Regex("""\b(?:search-only|hidden|always)\b""", RegexOption.IGNORE_CASE)
+    private val searchKeywordRule = Regex("""\b(?:tags|filename|title|prompt|prompts|content|body|note|notes|none|all)\b""", RegexOption.IGNORE_CASE)
+    private val directiveValRule = Regex("""[^,\s，]+""")
 
     // settingLine
     private val numberRule = Regex("""\b\d+(?:\.\d+)?\b""")
@@ -180,6 +190,9 @@ object Naiv5SyntaxHighlighter {
             pos = when (state) {
                 State.ROOT -> stepRoot(line, pos, lineStart, stack, emit)
                 State.DIRECTIVE_VALUE -> stepDirectiveValue(line, pos, lineStart, emit)
+                State.VISIBILITY_VALUE -> stepVisibilityValue(line, pos, lineStart, emit)
+                State.SEARCH_VALUE -> stepSearchValue(line, pos, lineStart, emit)
+                State.TAGS_VALUE -> stepTagsValue(line, pos, lineStart, emit)
                 State.SETTING_LINE -> stepSettingLine(line, pos, lineStart, emit)
                 State.IMAGE_ALT -> stepImageAlt(line, pos, lineStart, stack, emit)
                 State.IMAGE_DEST -> stepImageDest(line, pos, lineStart, stack, emit)
@@ -205,6 +218,21 @@ object Naiv5SyntaxHighlighter {
         if (pos == 0) {
             noteRule.matchAt(line, 0)?.let { m ->
                 emit("naiv5.note", lineStart, lineStart + m.range.last + 1)
+                return m.range.last + 1
+            }
+            visibilityDirectiveRule.matchAt(line, 0)?.let { m ->
+                emit("naiv5.directive", lineStart, lineStart + m.range.last + 1)
+                stack.addLast(State.VISIBILITY_VALUE)
+                return m.range.last + 1
+            }
+            searchDirectiveRule.matchAt(line, 0)?.let { m ->
+                emit("naiv5.directive", lineStart, lineStart + m.range.last + 1)
+                stack.addLast(State.SEARCH_VALUE)
+                return m.range.last + 1
+            }
+            tagsDirectiveRule.matchAt(line, 0)?.let { m ->
+                emit("naiv5.directive", lineStart, lineStart + m.range.last + 1)
+                stack.addLast(State.TAGS_VALUE)
                 return m.range.last + 1
             }
             directiveRule.matchAt(line, 0)?.let { m ->
@@ -273,12 +301,71 @@ object Naiv5SyntaxHighlighter {
             emit("naiv5.rating", lineStart + pos, lineStart + m.range.last + 1)
             return m.range.last + 1
         }
-        if (line[pos] == ',') {
+        if (line[pos] == ',' || line[pos] == '，') {
             emit("delimiter", lineStart + pos, lineStart + pos + 1)
             return pos + 1
         }
         directiveValRule.matchAt(line, pos)?.let { m ->
             emit("naiv5.directiveVal", lineStart + pos, lineStart + m.range.last + 1)
+            return m.range.last + 1
+        }
+        return pos + 1
+    }
+
+    private fun stepVisibilityValue(
+        line: String,
+        pos: Int,
+        lineStart: Int,
+        emit: (String, Int, Int) -> Unit,
+    ): Int {
+        visibilityKeywordRule.matchAt(line, pos)?.let { m ->
+            emit("naiv5.directiveKeyword", lineStart + pos, lineStart + m.range.last + 1)
+            return m.range.last + 1
+        }
+        if (line[pos] == ',' || line[pos] == '，') {
+            emit("delimiter", lineStart + pos, lineStart + pos + 1)
+            return pos + 1
+        }
+        directiveValRule.matchAt(line, pos)?.let { m ->
+            emit("naiv5.directiveVal", lineStart + pos, lineStart + m.range.last + 1)
+            return m.range.last + 1
+        }
+        return pos + 1
+    }
+
+    private fun stepSearchValue(
+        line: String,
+        pos: Int,
+        lineStart: Int,
+        emit: (String, Int, Int) -> Unit,
+    ): Int {
+        searchKeywordRule.matchAt(line, pos)?.let { m ->
+            emit("naiv5.directiveKeyword", lineStart + pos, lineStart + m.range.last + 1)
+            return m.range.last + 1
+        }
+        if (line[pos] == ',' || line[pos] == '，') {
+            emit("delimiter", lineStart + pos, lineStart + pos + 1)
+            return pos + 1
+        }
+        directiveValRule.matchAt(line, pos)?.let { m ->
+            emit("naiv5.directiveVal", lineStart + pos, lineStart + m.range.last + 1)
+            return m.range.last + 1
+        }
+        return pos + 1
+    }
+
+    private fun stepTagsValue(
+        line: String,
+        pos: Int,
+        lineStart: Int,
+        emit: (String, Int, Int) -> Unit,
+    ): Int {
+        if (line[pos] == ',' || line[pos] == '，') {
+            emit("delimiter", lineStart + pos, lineStart + pos + 1)
+            return pos + 1
+        }
+        directiveValRule.matchAt(line, pos)?.let { m ->
+            emit("naiv5.tag", lineStart + pos, lineStart + m.range.last + 1)
             return m.range.last + 1
         }
         return pos + 1

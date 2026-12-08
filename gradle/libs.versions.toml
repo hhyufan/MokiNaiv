@@ -9,6 +9,7 @@ navigationCompose = "2.8.7"
 coil = "2.7.0"
 kotlinxSerialization = "1.7.3"
 coroutines = "1.9.0"
+mlkitTranslate = "17.0.3"
 documentfile = "1.0.1"
 junit = "4.13.2"
 
@@ -32,4 +33,5 @@ coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coi
 coil-gif = { group = "io.coil-kt", name = "coil-gif", version.ref = "coil" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
+google-mlkit-translate = { group = "com.google.mlkit", name = "translate", version.ref = "mlkitTranslate" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }

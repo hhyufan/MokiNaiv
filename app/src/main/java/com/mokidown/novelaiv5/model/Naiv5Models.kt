@@ -47,11 +47,99 @@ data class FileRatingVisibility(
     val imageRatingLimit: RatingLevel,
 )
 
+@Serializable
+enum class DocumentVisibility(val code: String, val label: String) {
+    ALWAYS("always", "默认可见"),
+    SEARCH_ONLY("search-only", "仅搜索可见"),
+    HIDDEN("hidden", "隐藏");
+
+    companion object {
+        fun normalize(raw: String?, fallback: DocumentVisibility = ALWAYS): DocumentVisibility {
+            val cleaned = (raw ?: "").trim().lowercase().replace(Regex("""\s+"""), "")
+            if (cleaned.isEmpty()) return fallback
+            return when (cleaned) {
+                "always", "default" -> ALWAYS
+                "search-only", "search_only", "searchonly" -> SEARCH_ONLY
+                "hidden", "hide" -> HIDDEN
+                else -> fallback
+            }
+        }
+    }
+}
+
+@Serializable
+enum class SearchField(val code: String, val label: String) {
+    TAGS("tags", "标签"),
+    FILENAME("filename", "文件名"),
+    TITLE("title", "标题"),
+    PROMPT("prompt", "正文"),
+    NOTE("note", "备注");
+}
+
+@Serializable
+enum class SearchMode {
+    ALL,
+    NONE,
+    CUSTOM,
+}
+
+@Serializable
+data class SearchPolicy(
+    val mode: SearchMode = SearchMode.ALL,
+    val fields: Set<SearchField> = SearchField.entries.toSet(),
+) {
+    val displayText: String
+        get() = when (mode) {
+            SearchMode.ALL -> "all"
+            SearchMode.NONE -> "none"
+            SearchMode.CUSTOM -> fields.joinToString(", ") { it.code }
+        }
+
+    companion object {
+        val ALL = SearchPolicy(SearchMode.ALL, SearchField.entries.toSet())
+        val NONE = SearchPolicy(SearchMode.NONE, emptySet())
+
+        private val fieldAliases = mapOf(
+            "tags" to SearchField.TAGS,
+            "tag" to SearchField.TAGS,
+            "filename" to SearchField.FILENAME,
+            "file" to SearchField.FILENAME,
+            "name" to SearchField.FILENAME,
+            "title" to SearchField.TITLE,
+            "prompt" to SearchField.PROMPT,
+            "prompts" to SearchField.PROMPT,
+            "content" to SearchField.PROMPT,
+            "body" to SearchField.PROMPT,
+            "note" to SearchField.NOTE,
+            "notes" to SearchField.NOTE,
+        )
+
+        fun parse(raw: String?): SearchPolicy {
+            val trimmed = (raw ?: "").trim()
+            if (trimmed.isEmpty()) return ALL
+            val tokens = trimmed.split(Regex("""[,，\s]+"""))
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+            if (tokens.isEmpty()) return ALL
+            if ("none" in tokens) return NONE
+            if ("all" in tokens || "*" in tokens) return ALL
+            val resolved = linkedSetOf<SearchField>()
+            for (token in tokens) {
+                fieldAliases[token]?.let(resolved::add)
+            }
+            return if (resolved.isEmpty()) ALL else SearchPolicy(SearchMode.CUSTOM, resolved)
+        }
+    }
+}
+
 data class NewDocumentDraft(
     val title: String,
     val botSource: String,
     val rating: RatingLevel,
     val note: String,
+    val tags: List<String> = emptyList(),
+    val visibility: DocumentVisibility = DocumentVisibility.ALWAYS,
+    val search: SearchPolicy = SearchPolicy.ALL,
 )
 
 @Serializable
@@ -90,6 +178,9 @@ data class Naiv5Document(
     val relativePath: String = "",
     val title: String = "",
     val rating: FileRating = FileRating(),
+    val visibility: DocumentVisibility = DocumentVisibility.ALWAYS,
+    val search: SearchPolicy = SearchPolicy.ALL,
+    val tags: List<String> = emptyList(),
     val note: String = "",
     val prompts: List<Naiv5Prompt> = emptyList(),
     val images: List<Naiv5Image> = emptyList(),

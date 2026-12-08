@@ -11,6 +11,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -317,7 +319,7 @@ fun LibraryScreen(
                             onValueChange = onSearchChange,
                             placeholder = {
                                 Text(
-                                    text = "搜索提示词、图包或分级…",
+                                    text = "搜索提示词、标签、图包或分级…",
                                     fontSize = 13.sp,
                                     color = colors.onSurfaceVariant,
                                     maxLines = 1,
@@ -1158,6 +1160,9 @@ private fun DocumentGalleryCard(
                     fontWeight = FontWeight.SemiBold,
                     color = colors.onSurface,
                 )
+                if (doc.tags.isNotEmpty()) {
+                    DocumentTagRow(tags = doc.tags, maxVisible = 3)
+                }
                 if (mergedPositive.isNotBlank()) {
                     DyedPromptPreviewText(
                         text = mergedPositive,
@@ -1276,6 +1281,54 @@ private fun SlideGridTile(
                 color = colors.onSurface,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DocumentTagRow(
+    tags: List<String>,
+    maxVisible: Int,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shown = tags.take(maxVisible)
+    val overflow = tags.size - shown.size
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        shown.forEach { tag ->
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = colors.primaryContainer.copy(alpha = 0.55f),
+                border = BorderStroke(0.8.dp, colors.primary.copy(alpha = 0.22f)),
+            ) {
+                Text(
+                    text = "#$tag",
+                    fontSize = 10.sp,
+                    color = colors.primary,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+                )
+            }
+        }
+        if (overflow > 0) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = colors.surfaceContainerLow,
+                border = BorderStroke(0.8.dp, colors.outlineVariant),
+            ) {
+                Text(
+                    text = "+$overflow",
+                    fontSize = 10.sp,
+                    color = colors.onSurfaceVariant,
+                    fontFamily = PromptMonoFont,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+                )
+            }
         }
     }
 }

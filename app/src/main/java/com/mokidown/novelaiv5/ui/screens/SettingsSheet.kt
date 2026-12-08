@@ -53,6 +53,7 @@ import com.mokidown.novelaiv5.model.PromptPack
 import com.mokidown.novelaiv5.model.RatingLevel
 import com.mokidown.novelaiv5.model.ThemeMode
 import com.mokidown.novelaiv5.ui.theme.PromptMonoFont
+import com.mokidown.novelaiv5.ui.components.TranslationSettingsButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,6 +87,8 @@ fun SettingsSheet(
                 style = MaterialTheme.typography.titleLarge,
                 color = colors.onSurface,
             )
+
+            TranslationSettingsButton()
 
             // 0. Theme Mode (Follow System / Light / Dark)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
